@@ -1,0 +1,12 @@
+[project]
+name = "transcripts"
+version = "0.1.0"
+description = "CLI 工具：查询与导出 KiloCode / Cursor agent-transcripts 会话记录"
+requires-python = ">=3.11"
+dependencies = ["pymysql>=1.0"]
+
+[project.scripts]
+transcripts = "transcripts.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]

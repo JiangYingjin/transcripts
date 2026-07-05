@@ -1,0 +1,292 @@
+"""KiloCode 会话: 从 SQLite 数据库中查询与格式化会话记录。"""
+
+import json
+import os
+import sqlite3
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+CHINA_TZ = ZoneInfo("Asia/Shanghai")
+TIME_FMT = "%Y-%m-%d %H:%M:%S"
+
+KILO_DB_PATHS = [
+    ("kilo", os.path.expanduser("~/.local/share/kilo/kilo.db")),
+    ("opencode", os.path.expanduser("~/.local/share/opencode/opencode.db")),
+    ("kilo-server", os.path.expanduser("~/.local/share/kilo-server/kilo/kilo.db")),
+    ("opencode-server", os.path.expanduser("~/.local/share/kilo-server/opencode/opencode.db")),
+]
+
+KILO_PROJECT_NAMES: dict[str, dict[str, tuple[str, str]]] = {}
+
+
+def _each_db():
+    for label, db_path in KILO_DB_PATHS:
+        if os.path.isfile(db_path):
+            db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            db.row_factory = sqlite3.Row
+            yield label, db
+            db.close()
+
+
+def _load_projects_for_db(db) -> dict[str, tuple[str, str]]:
+    projects = {}
+    try:
+        rows = db.execute("SELECT id, name, worktree FROM project").fetchall()
+        for r in rows:
+            name = r["name"] or os.path.basename(r["worktree"]) or "unknown"
+            projects[r["id"]] = (name, r["worktree"])
+    except sqlite3.OperationalError:
+        pass
+    return projects
+
+
+def _ensure_projects():
+    if KILO_PROJECT_NAMES:
+        return
+    for label, db_path in KILO_DB_PATHS:
+        if os.path.isfile(db_path):
+            db = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            db.row_factory = sqlite3.Row
+            try:
+                KILO_PROJECT_NAMES[label] = _load_projects_for_db(db)
+            finally:
+                db.close()
+
+
+def _session_title(session_row) -> str:
+    t = (session_row["title"] or "").strip()
+    if t:
+        return t
+    return session_row["slug"] or session_row["id"]
+
+
+def _project_name(project_id: str, db_label: str) -> str:
+    _ensure_projects()
+    projects = KILO_PROJECT_NAMES.get(db_label, {})
+    info = projects.get(project_id)
+    return info[0] if info else project_id
+
+
+def _message_count(db, session_id: str) -> int:
+    try:
+        (cnt,) = db.execute(
+            "SELECT count(*) FROM message WHERE session_id=?", (session_id,)
+        ).fetchone()
+        return cnt
+    except sqlite3.OperationalError:
+        return 0
+
+
+def list_sessions(search_q: str | None = None, show_all: bool = False, fav_only: bool = False) -> list[dict]:
+    favorited_ids = None
+    if fav_only:
+        favorited_ids = get_favorited_ids()
+        if not favorited_ids:
+            return []
+
+    all_sessions = []
+    for db_label, db in _each_db():
+        if not show_all and db_label in ("kilo-server", "opencode-server"):
+            continue
+        try:
+            where = ""
+            params = []
+            if search_q:
+                where = "WHERE s.title LIKE ? OR s.slug LIKE ? OR EXISTS (SELECT 1 FROM message m WHERE m.session_id = s.id AND m.data LIKE ?)"
+                like = f"%{search_q}%"
+                params = [like, like, like]
+            rows = db.execute(
+                f"""SELECT s.id, s.project_id, s.title, s.slug,
+                           s.time_created, s.time_updated
+                    FROM session s {where}
+                    ORDER BY s.time_updated DESC""",
+                params,
+            ).fetchall()
+            for r in rows:
+                if favorited_ids is not None and r["id"] not in favorited_ids:
+                    continue
+                all_sessions.append({
+                    "id": r["id"],
+                    "title": _session_title(r),
+                    "project": _project_name(r["project_id"], db_label),
+                    "db_label": db_label,
+                    "time_created": datetime.fromtimestamp(r["time_created"] / 1000, tz=CHINA_TZ).strftime(TIME_FMT),
+                    "time_created_ts": r["time_created"],
+                    "time_updated": datetime.fromtimestamp(r["time_updated"] / 1000, tz=CHINA_TZ).strftime(TIME_FMT),
+                    "time_updated_ts": r["time_updated"],
+                    "msg_count": _message_count(db, r["id"]),
+                })
+        except sqlite3.OperationalError:
+            pass
+
+    all_sessions.sort(key=lambda x: x["time_updated_ts"], reverse=True)
+    return all_sessions
+
+
+def format_session(session_id: str) -> str:
+    lines = []
+    for db_label, db in _each_db():
+        try:
+            srow = db.execute(
+                "SELECT title, slug, project_id, time_created FROM session WHERE id=?",
+                (session_id,),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            continue
+        if not srow:
+            continue
+        title = _session_title(srow)
+        project = _project_name(srow["project_id"], db_label)
+        created = datetime.fromtimestamp(srow["time_created"] / 1000, tz=CHINA_TZ).strftime(TIME_FMT)
+        lines.append(f"# {title}")
+        lines.append(f"项目：{project} ｜ 来源：{db_label} ｜ 创建时间：{created}")
+        lines.append("")
+
+        msgs = db.execute(
+            """SELECT id, data, time_created
+               FROM message WHERE session_id=?
+               ORDER BY time_created, id""",
+            (session_id,),
+        ).fetchall()
+
+        for msg in msgs:
+            mdata = json.loads(msg["data"])
+            role = (mdata.get("role") or "").lower()
+            msg_id = msg["id"]
+            label = "## User" if role == "user" else "## Assistant"
+
+            parts = db.execute(
+                "SELECT data FROM part WHERE message_id=? ORDER BY rowid",
+                (msg_id,),
+            ).fetchall()
+
+            content_parts = []
+            for (pdata_raw,) in parts:
+                pdata = json.loads(pdata_raw)
+                ptype = pdata.get("type", "")
+                if ptype == "text":
+                    content_parts.append(pdata.get("text", ""))
+                elif ptype == "tool":
+                    tool_name = pdata.get("tool", "")
+                    inp = pdata.get("state", {}).get("input", {})
+                    out = pdata.get("state", {}).get("output", "")
+                    or_out = pdata.get("state", {}).get("error", "")
+                    snippet = f"[工具调用: {tool_name}] 输入: {json.dumps(inp, ensure_ascii=False)}"
+                    if out:
+                        o = (out[:300] + "…") if len(out) > 300 else out
+                        snippet += f"\n输出: {o}"
+                    if or_out:
+                        o = (or_out[:300] + "…") if len(or_out) > 300 else or_out
+                        snippet += f"\n错误: {o}"
+                    content_parts.append(snippet)
+                elif ptype == "reasoning":
+                    rtext = pdata.get("text", "")
+                    if rtext:
+                        rshort = (rtext[:200] + "…") if len(rtext) > 200 else rtext
+                        content_parts.append(f"[推理] {rshort}")
+                elif ptype == "patch":
+                    patch_text = pdata.get("text", "") or pdata.get("patch", "") or ""
+                    if patch_text:
+                        content_parts.append(f"[编辑差异]\n{patch_text}")
+                elif ptype in ("step-start", "step-finish"):
+                    pass
+
+            content = "\n\n".join(content_parts)
+            lines.append(f"{label}\n\n{content}")
+            lines.append("")
+
+        break
+
+    if not lines:
+        return "（会话不存在）"
+    return "\n".join(lines)
+
+
+def save_session(session_id: str, output_dir: str = "/var/lib/kilo/exports") -> str:
+    body = format_session(session_id)
+    if body == "（会话不存在）":
+        raise FileNotFoundError(f"会话不存在: {session_id}")
+    os.makedirs(output_dir, exist_ok=True)
+    filepath = os.path.join(output_dir, f"{session_id}.txt")
+    with open(filepath, "w", encoding="utf-8") as f:
+        f.write(body)
+    return filepath
+
+
+FAVORITES_AVAILABLE = False
+_mysql_exec = None
+
+
+def _init_mysql():
+    global _mysql_exec, FAVORITES_AVAILABLE
+    if FAVORITES_AVAILABLE or _mysql_exec is not None:
+        return
+    try:
+        import sys
+        sys.path.insert(0, os.path.expanduser("/www/django"))
+        from env import DB_USER, DB_PASSWD
+        import pymysql
+        from pymysql.cursors import DictCursor
+
+        def mysql_exec(sql, args=()):
+            conn = pymysql.connect(
+                unix_socket="/var/run/mysqld/mysqld.sock",
+                user=DB_USER, passwd=DB_PASSWD,
+                database="default", cursorclass=DictCursor,
+            )
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(sql, args)
+                    if sql.strip().upper().startswith("SELECT"):
+                        return cur.fetchall()
+                    conn.commit()
+                    return []
+            finally:
+                conn.close()
+
+        _mysql_exec = mysql_exec
+        FAVORITES_AVAILABLE = True
+    except Exception:
+        FAVORITES_AVAILABLE = False
+
+
+def get_favorited_ids() -> set[str]:
+    _init_mysql()
+    if not _mysql_exec:
+        return set()
+    try:
+        rows = _mysql_exec("SELECT session_id FROM kilo_favorite ORDER BY created_at DESC")
+        return {r["session_id"] for r in rows} if rows else set()
+    except Exception:
+        return set()
+
+
+def toggle_favorite(session_id: str, title: str = "") -> bool:
+    _init_mysql()
+    if not _mysql_exec:
+        raise RuntimeError("MySQL 不可用，无法操作收藏")
+    existing = _mysql_exec("SELECT id FROM kilo_favorite WHERE session_id=%s", (session_id,))
+    if existing:
+        _mysql_exec("DELETE FROM kilo_favorite WHERE session_id=%s", (session_id,))
+        return False
+    _mysql_exec(
+        "INSERT INTO kilo_favorite (session_id, title) VALUES (%s, %s)",
+        (session_id, title or session_id),
+    )
+    return True
+
+
+def list_favorites() -> list[dict]:
+    _init_mysql()
+    if not _mysql_exec:
+        return []
+    try:
+        rows = _mysql_exec(
+            "SELECT session_id, title, created_at FROM kilo_favorite ORDER BY created_at DESC"
+        ) or []
+        return [
+            {"session_id": r["session_id"], "title": r["title"], "created_at": str(r.get("created_at") or "")}
+            for r in rows
+        ]
+    except Exception:
+        return []
