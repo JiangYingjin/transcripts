@@ -1,6 +1,0 @@
-Metadata-Version: 2.4
-Name: transcripts
-Version: 0.1.0
-Summary: CLI 工具：查询与导出 KiloCode / Cursor agent-transcripts 会话记录
-Requires-Python: >=3.11
-Requires-Dist: pymysql>=1.0
