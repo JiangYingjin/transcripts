@@ -1,0 +1,125 @@
+# ARCHITECTURE.md
+
+## 项目定位
+
+`transcripts` 是一个面向 Agent 的 CLI 工具，从 Django Web 视图 `app/cursor_transcripts/views.py` 中提取核心逻辑，以命令行方式提供会话记录的查询、查看、搜索、导出与收藏功能。**零运行时依赖**（pymysql 仅用于收藏，为可选）。
+
+## 设计原则
+
+- **纯读取，不写入**：对 KiloCode DB 和 Cursor 文件系统均为只读操作。**唯一写入**是收藏表（MySQL）和保存到本地文件。
+- **原样提取**：核心逻辑直接从 Django 视图复制，保持 SQL、格式化逻辑、路径规则完全一致。
+- **惰性初始化**：MySQL 连接、项目名称映射等开销较高者均为惰性加载。
+- **快速失败**：路径穿越、会话不存在、DB 不可达等错误立即报错退出。
+- **无状态 CLI**：每次调用独立执行，不依赖配置文件或缓存。
+
+## 模块职责
+
+```
+transcripts/
+├── cli.py          # 入口：argparse 解析 + 子命令注册 + 回调分派
+├── cursor.py       # 数据源 A：文件系统 agent-transcripts
+│                   #   - 遍历 ~/.cursor/projects/*/agent-transcripts/**
+│                   #   - rg 按内容搜索
+│                   #   - JSONL → 纯文本格式化
+│                   #   - 路径穿越安全防护
+└── kilocode.py     # 数据源 B：KiloCode SQLite DB
+                    #   - 多 DB 聚合读取（本机 + server）
+                    #   - 会话格式化（text/tool/reasoning/patch 五种 part type）
+                    #   - 保存到 /var/lib/kilo/exports/
+                    #   - MySQL 收藏功能（惰性初始化）
+```
+
+## 模块间数据流
+
+```
+CLI 调用
+  │
+  ├── cursor 子命令
+  │     │
+  │     ├── cursor list
+  │     │     → cursor.list_files(search_q)
+  │     │         → cursor.iter_transcript_files()     文件系统遍历
+  │     │         → cursor.rg_matching_filekeys()       rg 搜索（可选）
+  │     │     ← list[dict] 打印到 stdout
+  │     │
+  │     ├── cursor view
+  │     │     → cursor.read_file(filekey, download)
+  │     │         → cursor.resolve_filekey()            路径穿越防护
+  │     │         → cursor.jsonl_to_plain_text()        格式化
+  │     │     ← str / bytes → stdout 或保存文件
+  │     │
+  │     └── cursor search
+  │           → cursor.rg_matching_filekeys(pattern)
+  │           ← set[tuple] 打印到 stdout
+  │
+  └── kilo 子命令
+        │
+        ├── kilo list
+        │     → kilocode.list_sessions(search_q, show_all, fav_only)
+        │         → _each_db() 遍历所有可用 SQLite DB
+        │         → get_favorited_ids() → _init_mysql()（可选）
+        │     ← list[dict] 打印到 stdout
+        │
+        ├── kilo view / kilo save
+        │     → kilocode.format_session(session_id)
+        │         → _each_db() 遍历 DB 找到会话
+        │         → _session_title / _project_name
+        │         → 逐 message → 逐 part 格式化（5 种类型）
+        │     ← str → stdout（view）或文件（save）
+        │
+        ├── kilo favorite / kilo favorites
+        │     → kilocode.toggle_favorite / list_favorites
+        │         → _init_mysql() 惰性加载 MySQL 连接
+        │     ← bool / list[dict]
+        │
+        └── kilo search
+              → kilocode.list_sessions(search_q=pattern)
+              ← list[dict]（同 list，仅输出部分字段）
+```
+
+## 关键设计决策
+
+| 问题 | 方案 A | 方案 B | 决定 | 理由 |
+|------|--------|--------|------|------|
+| MySQL 凭证获取 | 从 Django env.py 导入 | 从 `~/.env` 读取 | A | Django 项目已有完整凭证，复用不新增配置点 |
+| Pymysql 依赖 | 列为必须依赖 | 列为可选，try-import | B（实际已列为必须） | 收藏功能非核心，但 pymysql 为纯 Python 包，开销低 |
+| 路径遍历防护 | 用 `realpath` 解析 + `startswith` 检查 | 沙箱 chroot | A | 简单可靠，与 Django 视图实现一致 |
+| 会话格式化位置 | 在 SQLite 层用 SQL 拼接 | 在 Python 层逐行组装 | B | part 数据的 JSON 解析和 5 种类型分发在 Python 处理更灵活 |
+| 多 DB 聚合 | CLI 内部循环+排序 | 统一 UNION ALL SQL | A | DB 分布在多个 SQLite 文件，无法跨 DB 查询 |
+
+## ADR 表
+
+| 日期 | 决策 | 理由 |
+|------|------|------|
+| 2026-07-05 | 采用 argparse + `set_defaults(func=)` 模式 | 与 ical/arxiv/vai 等既有 CLI 工具一致，降低维护心智 |
+| 2026-07-05 | MySQL DSN 硬编码为 unix socket | 仅在 server 上运行，无需可配置性 |
+| 2026-07-05 | Cursor 文件通过 `filekey` 标识，格式为 `project/rel/path` | 与 Django 视图 URL 设计一致 |
+
+## 与外部系统关系
+
+```
+┌─────────────────────────────────────────────────┐
+│                  transcripts CLI                  │
+│                                                   │
+│  ┌──────────────┐    ┌──────────────────────┐    │
+│  │  cursor.py    │    │     kilocode.py       │    │
+│  │  (文件系统)    │    │     (SQLite + MySQL)   │    │
+│  └──────┬───────┘    └────────┬─────────────┘    │
+│         │                      │                   │
+└─────────┼──────────────────────┼───────────────────┘
+          │                      │
+          ▼                      ▼
+   ~/.cursor/projects/    ~/.local/share/kilo/kilo.db
+   (文件系统)              ~/.local/share/kilo-server/
+                          MySQL default.kilo_favorite
+```
+
+## 依赖表
+
+| 依赖 | 类别 | 是否可选 |
+|------|------|----------|
+| Python 3.11+ | 运行时 | 否 |
+| pymysql >= 1.0 | Python 包 | 收藏功能需要 |
+| ripgrep（`rg`） | 外部命令 | Cursor 搜索需要 |
+| MySQL unix socket | 外部服务 | 收藏功能需要 |
+| KiloCode SQLite DB | 外部数据 | Kilo 子命令需要 |
