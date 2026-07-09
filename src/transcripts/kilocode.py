@@ -202,12 +202,37 @@ def format_session(session_id: str) -> str:
     return "\n".join(lines)
 
 
+def get_session_meta(session_id: str) -> dict | None:
+    for db_label, db in _each_db():
+        try:
+            srow = db.execute(
+                "SELECT title, slug, time_created FROM session WHERE id=?",
+                (session_id,),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            continue
+        if srow:
+            title = _session_title(srow)
+            created = datetime.fromtimestamp(srow["time_created"] / 1000, tz=CHINA_TZ)
+            return {"title": title, "created": created}
+    return None
+
+
+def _safe_title(title: str) -> str:
+    return "".join(c if c.isalnum() or c in " _-." else "_" for c in title).strip()[:60]
+
+
 def save_session(session_id: str, output_dir: str = "/var/lib/kilo/exports") -> str:
     body = format_session(session_id)
     if body == "（会话不存在）":
         raise FileNotFoundError(f"会话不存在: {session_id}")
     os.makedirs(output_dir, exist_ok=True)
-    filepath = os.path.join(output_dir, f"{session_id}.txt")
+    meta = get_session_meta(session_id)
+    if meta:
+        fname = f"{_safe_title(meta['title'])}_{meta['created'].strftime('%Y%m%d')}.md"
+    else:
+        fname = f"{session_id}.md"
+    filepath = os.path.join(output_dir, fname)
     with open(filepath, "w", encoding="utf-8") as f:
         f.write(body)
     return filepath

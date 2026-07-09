@@ -63,7 +63,15 @@ def cmd_kilo_view(args):
         print(body, file=sys.stderr)
         sys.exit(1)
     if args.download:
-        out_path = args.output or f"{args.session_id}.txt"
+        if args.output:
+            out_path = args.output
+        else:
+            meta = kilocode.get_session_meta(args.session_id)
+            if meta:
+                fname = f"{kilocode._safe_title(meta['title'])}_{meta['created'].strftime('%Y%m%d')}.md"
+            else:
+                fname = f"{args.session_id}.md"
+            out_path = fname
         with open(out_path, "w", encoding="utf-8") as f:
             f.write(body)
         print(f"已保存到 {out_path}")
