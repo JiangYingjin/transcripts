@@ -95,7 +95,7 @@ def _is_pure_cjk(term: str) -> bool:
 
 def _filter_candidates_like(db, session_ids: set[str], term: str) -> set[str]:
     """在候选会话内用 SQL LIKE 预筛某个词（正文任意 part），避免把全部候选
-    会话的 part 都读进 Python 再 fold。最终仍由 _searchable_text_map 精确校验。"""
+    会话的 part 都读进 Python 再 fold。"""
     if not session_ids:
         return set()
     ids = sorted(session_ids)
@@ -117,31 +117,6 @@ def _filter_candidates_like(db, session_ids: set[str], term: str) -> set[str]:
         for (sid,) in db.execute(sql, (*chunk, like)):
             matched.add(sid)
     return matched
-
-
-def _searchable_text_map(db, session_ids: list[str]) -> dict[str, str]:
-    """一次取候选会话的可检索 text part 正文，按会话拼接。"""
-    out: dict[str, list[str]] = {sid: [] for sid in session_ids}
-    for i in range(0, len(session_ids), 500):
-        chunk = session_ids[i : i + 500]
-        ph = ",".join("?" * len(chunk))
-        sql = (
-            "SELECT p.session_id, p.data FROM part p "
-            "JOIN message m ON m.id=p.message_id AND m.session_id=p.session_id "
-            f"WHERE p.session_id IN ({ph}) "
-            "AND json_extract(p.data,'$.type')='text' "
-            "AND coalesce(json_extract(p.data,'$.synthetic'),0)=0 "
-            "AND coalesce(json_extract(p.data,'$.ignored'),0)=0 "
-            "AND json_extract(m.data,'$.role') IN ('user','assistant')"
-        )
-        for sid, data in db.execute(sql, chunk):
-            try:
-                text = (json.loads(data) or {}).get("text") or ""
-            except (TypeError, json.JSONDecodeError):
-                continue
-            if text:
-                out.setdefault(sid, []).append(text)
-    return {sid: fold("\n".join(parts)) for sid, parts in out.items()}
 
 
 def _search_session_ids(db, terms: list[str]) -> set[str] | None:
