@@ -61,7 +61,7 @@ class ZCodeIndexTest(unittest.TestCase):
         )
         s(
             "INSERT INTO part VALUES('p1','m1','sess_parent',1000,1000,?,0)",
-            (_text_part("真实的用户问题 网络设备"),),
+            (_text_part("真实的用户问题 网络设备 ALPHA_ONLY"),),
         )
         s(
             "INSERT INTO part VALUES('p1s','m1','sess_parent',1000,1000,?,1)",
@@ -73,7 +73,7 @@ class ZCodeIndexTest(unittest.TestCase):
         )
         s(
             "INSERT INTO part VALUES('p2','m2','sess_parent',1100,1100,?,0)",
-            (_text_part("这是助手的回答 网络设备"),),
+            (_text_part("这是助手的回答 网络设备 BETA_ONLY"),),
         )
         s(
             "INSERT INTO part VALUES('p3','m2','sess_parent',1100,1100,?,1)",
@@ -199,6 +199,12 @@ class ZCodeIndexTest(unittest.TestCase):
 
     def test_title_hit(self):
         self.assertEqual(self.ids("PARENT_TITLE_UNIQUE"), {"sess_parent"})
+
+    def test_and_across_parts_and_contiguous(self):
+        # 两个词分别在不同 part 中，session 级 AND 仍命中
+        self.assertEqual(self.ids("ALPHA_ONLY BETA_ONLY"), {"sess_parent"})
+        # 无空格视为连续子串，不应命中
+        self.assertEqual(self.ids("ALPHA_ONLYBETA_ONLY"), set())
 
     def test_incremental_update(self):
         self.conn.execute(

@@ -5,6 +5,8 @@ import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from .textutil import fold, parse_terms
+
 CHINA_TZ = ZoneInfo("Asia/Shanghai")
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
 CODEX_HOME = os.path.expanduser("~/.codex")
@@ -105,11 +107,14 @@ def list_sessions(search_q: str | None = None) -> list[dict]:
     for path in _iter_files():
         meta = _metadata(path, index)
         if search_q:
-            haystack = meta["title"] + "\n" + "\n".join(
-                _record_text(record) for record in _read_records(path)
-            )
-            if search_q.lower() not in haystack.lower():
-                continue
+            terms = parse_terms(search_q)
+            if terms:
+                haystack = fold(
+                    meta["title"] + "\n"
+                    + "\n".join(_record_text(record) for record in _read_records(path))
+                )
+                if not all(term in haystack for term in terms):
+                    continue
         meta["msg_count"] = sum(
             1 for record in _read_records(path)
             if record.get("type") == "response_item"

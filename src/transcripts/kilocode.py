@@ -6,7 +6,7 @@ import sqlite3
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
-from .textutil import fold, like_escape, parse_terms, term_grams
+from .textutil import CJK, fold, like_escape, parse_terms, term_grams
 
 CHINA_TZ = ZoneInfo("Asia/Shanghai")
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
@@ -89,6 +89,36 @@ def _has_bigram_table(db) -> bool:
         return False
 
 
+def _is_pure_cjk(term: str) -> bool:
+    return bool(term) and all(CJK.match(ch) for ch in term)
+
+
+def _filter_candidates_like(db, session_ids: set[str], term: str) -> set[str]:
+    """在候选会话内用 SQL LIKE 预筛某个词（正文任意 part），避免把全部候选
+    会话的 part 都读进 Python 再 fold。最终仍由 _searchable_text_map 精确校验。"""
+    if not session_ids:
+        return set()
+    ids = sorted(session_ids)
+    matched: set[str] = set()
+    like = f"%{like_escape(term)}%"
+    for i in range(0, len(ids), 500):
+        chunk = ids[i : i + 500]
+        ph = ",".join("?" * len(chunk))
+        sql = (
+            "SELECT DISTINCT p.session_id FROM part p "
+            "JOIN message m ON m.id=p.message_id AND m.session_id=p.session_id "
+            f"WHERE p.session_id IN ({ph}) "
+            "AND json_extract(p.data,'$.type')='text' "
+            "AND coalesce(json_extract(p.data,'$.synthetic'),0)=0 "
+            "AND coalesce(json_extract(p.data,'$.ignored'),0)=0 "
+            "AND json_extract(m.data,'$.role') IN ('user','assistant') "
+            "AND json_extract(p.data,'$.text') LIKE ? ESCAPE '\\'"
+        )
+        for (sid,) in db.execute(sql, (*chunk, like)):
+            matched.add(sid)
+    return matched
+
+
 def _searchable_text_map(db, session_ids: list[str]) -> dict[str, str]:
     """一次取候选会话的可检索 text part 正文，按会话拼接。"""
     out: dict[str, list[str]] = {sid: [] for sid in session_ids}
@@ -146,36 +176,24 @@ def _search_session_ids(db, terms: list[str]) -> set[str] | None:
             (like, like),
         ):
             title_rows[sid] = (title or "", slug or "")
-    candidate |= set(title_rows)
-
-    if not candidate:
+    if not candidate and not title_rows:
         return set()
 
-    # 2 字 CJK 词只有一个 bigram，倒排交集本身精确；只有 3+ 字 CJK
-    # 或混合 Latin/1 字词才需要回读正文做精确校验，避免常见 2 字词每次
-    # 搜索都扫描数百个会话的 parts。
-    needs_verify = any(not term_grams(t) for t in terms) or any(
-        len(term_grams(t)) > 1 for t in cjk_terms
-    )
-    if not needs_verify:
-        verified = set(candidate)
-        for sid, (title, slug) in title_rows.items():
-            if all(term in fold(title + " " + slug) for term in terms):
-                verified.add(sid)
-        return verified
+    title_ok = {
+        sid for sid, (title, slug) in title_rows.items()
+        if all(term in fold(title + " " + slug) for term in terms)
+    }
 
-    ids = list(candidate)
-    bodies = _searchable_text_map(db, ids)
-    verified = set()
-    for sid in ids:
-        title_hay = fold(" ".join(title_rows.get(sid, ("", ""))))
-        if all(term in title_hay for term in terms):
-            verified.add(sid)
+    # 2 字纯 CJK 词只有一个 bigram，倒排交集本身精确；3+ 字纯 CJK 或含
+    # Latin/数字的混合词则对 body text 做 SQL LIKE（大小写不敏感、子串精确）。
+    filtered = set(candidate)
+    for term in terms:
+        if _is_pure_cjk(term) and len(term_grams(term)) <= 1:
             continue
-        hay = bodies.get(sid, "")
-        if all(term in hay for term in terms):
-            verified.add(sid)
-    return verified
+        filtered = _filter_candidates_like(db, filtered, term)
+        if not filtered:
+            return title_ok
+    return filtered | title_ok
 
 
 def list_sessions(search_q: str | None = None, show_all: bool = False, fav_only: bool = False) -> list[dict]:
@@ -214,9 +232,19 @@ def list_sessions(search_q: str | None = None, show_all: bool = False, fav_only:
                             params,
                         ).fetchall()
                 else:
-                    where = "WHERE s.title LIKE ? OR s.slug LIKE ? OR EXISTS (SELECT 1 FROM message m WHERE m.session_id = s.id AND m.data LIKE ?)"
-                    like = f"%{like_escape(search_q)}%"
-                    params = [like, like, like]
+                    # 纯 Latin/1 字查询没有 bigram 候选，退化为标题/slug/message
+                    # 元数据的逐词 AND（与 ZCode/Kilo CJK 路径的空格语义一致）。
+                    clauses = []
+                    params = []
+                    for term in terms:
+                        like = f"%{like_escape(term)}%"
+                        clauses.append(
+                            "(s.title LIKE ? ESCAPE '\\' OR s.slug LIKE ? ESCAPE '\\' "
+                            "OR EXISTS (SELECT 1 FROM message m WHERE m.session_id = s.id "
+                            "AND m.data LIKE ? ESCAPE '\\'))"
+                        )
+                        params.extend([like, like, like])
+                    where = "WHERE " + " AND ".join(clauses) if clauses else ""
                     rows = db.execute(
                         f"""SELECT s.id, s.project_id, s.title, s.slug,
                                    s.time_created, s.time_updated

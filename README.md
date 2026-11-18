@@ -17,6 +17,7 @@ uv tool install --editable ~/proj/transcripts
 transcripts zcode list | head -5
 
 # 按正文搜索 ZCode 会话（自动维护 part 级 CJK bigram 索引）
+# 空格 = AND（词可跨消息）；"音频设备" 才是连续子串
 transcripts zcode search "音频 设备"
 
 # 跨来源搜索 ZCode / Kilo / Codex

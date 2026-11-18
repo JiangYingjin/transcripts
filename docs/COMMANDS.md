@@ -170,7 +170,7 @@ ses_yyy  WSL 备份排查
 
 ## `kilo search`
 
-按内容搜索会话（标题、slug、消息内容）。
+按内容搜索会话（标题、slug、消息内容）。**空格 = AND**，每个词可跨 part 命中；**无空格 = 连续子串**。CJK 走 `recall_bigram`，3+ 字/混合词对正文做 SQL LIKE 精确校验；纯 Latin 查询目前只覆盖标题/slug/message 元数据。
 
 ```bash
 transcripts kilo search <pattern> [-a]
@@ -216,6 +216,8 @@ transcripts codex save <session_id>
 transcripts codex search <pattern>
 ```
 
+**空格 = AND**，每个词独立匹配；**无空格 = 连续子串**（与 ZCode/Kilo 一致）。
+
 ## `zcode list`
 
 列出 ZCode 会话，按更新时间倒序。默认只显示 `interactive` + `fork`；`-a` 包含子代理/侧聊等辅助会话。
@@ -233,7 +235,7 @@ transcripts zcode list [-s PATTERN] [-a] [-n N] [--type interactive,fork,...] [-
 
 ## `zcode search`
 
-按标题/正文搜索。空格分隔为 AND；CJK 走 part 级 bigram 倒排，英文走正文缓存；默认排除当前会话（`$ZCODE_SESSION_ID`）和 fork 继承前缀。
+按标题/正文搜索。**空格 = AND**：每个词独立匹配，可分布在不同消息/part 中；**不加空格 = 连续子串**（例如 `上游 TTFT` 与 `上游TTFT` 是两种不同查询）。CJK 走 part 级 bigram 倒排，英文走正文缓存；默认排除当前会话（`$ZCODE_SESSION_ID`）和 fork 继承前缀。
 
 ```bash
 transcripts zcode search "音频 设备" [-n 20] [-a] [--here] [--since 7d] [--include-current] [--json]
@@ -272,7 +274,7 @@ transcripts zcode index [--rebuild] [--json]
 
 ## `search`（跨来源）
 
-一次搜索 ZCode / Kilo / Codex，按来源分组输出。
+一次搜索 ZCode / Kilo / Codex，按来源分组输出。语义统一为**空格 AND、无空格连续子串**；不同来源的命中数差异来自各自语料范围，不是语义差异。
 
 ```bash
 transcripts search "上游 TTFT" [-n 10] [--source zcode,kilo,codex] [-a] [--here] [--since 7d]
