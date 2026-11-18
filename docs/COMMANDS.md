@@ -235,7 +235,7 @@ transcripts zcode list [-s PATTERN] [-a] [-n N] [--type interactive,fork,...] [-
 
 ## `zcode search`
 
-按标题/正文搜索。**空格 = AND**：每个词独立匹配，可分布在不同消息/part 中；**不加空格 = 连续子串**（例如 `上游 TTFT` 与 `上游TTFT` 是两种不同查询）。CJK 走 part 级 bigram 倒排，英文走正文缓存；默认排除当前会话（`$ZCODE_SESSION_ID`）和 fork 继承前缀。
+按标题/正文搜索。**空格 = AND**：每个词独立匹配，可分布在不同消息/part 中；**不加空格 = 连续子串**（例如 `上游 TTFT` 与 `上游TTFT` 是两种不同查询）。只按空白分词，**逗号/顿号不会分词**（`上游，TTFT` 会被当成一个词），多词请用空格。CJK 走 part 级 bigram 倒排，英文走正文缓存；默认排除当前会话（`$ZCODE_SESSION_ID`）和 fork 继承前缀。
 
 ```bash
 transcripts zcode search "音频 设备" [-n 20] [-a] [--here] [--since 7d] [--include-current] [--json]
