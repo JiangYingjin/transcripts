@@ -14,6 +14,7 @@
 | `zcode.py` | 469 | ZCode SQLite 会话查询、格式化、导出、检索入口 | 改 ZCode 会话字段/过滤/输出 |
 | `zcode_index.py` | 578 | ZCode part 级索引（建表、增量同步、检索、片段） | 改索引 schema/语料规则/同步策略 |
 | `tests/test_zcode_index.py` | — | ZCode 索引单元测试（stdlib unittest） | 改测试 fixture / 增加回归用例 |
+| `tests/test_search_space_semantics.py` | — | Kilo/Codex 空格 AND / 无空格连续语义测试 | 改跨来源语义回归 |
 | `pyproject.toml` | 12 | 包元数据 + 入口点 | 改版本、加依赖、改命令名 |
 
 ## 🧠 关键函数指引
@@ -113,7 +114,7 @@ cmd_kilo_search → list_sessions
 ## 🧪 测试验证
 
 ```bash
-# 单元测试
+# 单元测试（11 例：ZCode 索引 9 + Kilo/Codex 空格语义 2）
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 
 # 冒烟测试：所有子命令跑通
@@ -173,6 +174,26 @@ transcripts cursor view proj/path/file     # 查看文件
 
 参考 `format_session`，新建 `format_session_json` 等函数，在 `cmd_kilo_view` 中判断 `--json` 标记后调用。
 
+
+## 检索语义速查（2026-11-19）
+
+- **空格 = AND**：每个词独立匹配，可跨消息/part；session 级取交集。
+- **无空格 = 连续子串**：`音频设备` ≠ `音频 设备`。
+- 只按空白分词；逗号/顿号/斜杠不分词；全角空格归一化；ASCII 大小写不敏感。
+- ZCode 走 part 索引；Kilo CJK/混合词走 `recall_bigram` + 正文 LIKE，纯 Latin 仅 metadata；Codex 全 JSONL。
+- 详细实测/反例：`~/.cursor/docs/tools/transcripts-search-semantics.md`。
+
+## 检索关键函数
+
+| 函数 | 文件 | 作用 |
+|------|------|------|
+| `parse_terms` / `fold` / `bigrams` / `like_escape` | `textutil.py` | 统一分词与 CJK gram |
+| `zcode_index.sync` | `zcode_index.py` | rowid 水位 + 尾部重检，写 `transcripts_recall_*` |
+| `zcode_index.search` | `zcode_index.py` | 逐词求会话集合、AND 交集、标题 union、排序/片段 |
+| `zcode.search_sessions` | `zcode.py` | 打开 ZCode DB、同步索引、降级 |
+| `kilocode._search_session_ids` | `kilocode.py` | Kilo CJK 候选、混合词校验、标题全词规则 |
+| `kilocode._filter_candidates_like` | `kilocode.py` | 候选会话内按正文 SQL LIKE 收窄 |
+| `codex.list_sessions` | `codex.py` | JSONL haystack 逐词 AND |
 
 ## ZCode 索引结构（2026-11-19）
 

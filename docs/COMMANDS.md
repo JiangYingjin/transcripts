@@ -2,6 +2,55 @@
 
 > 子命令完整参考。
 
+## 检索语义（所有 `search` / `list -s` 子命令）
+
+**空格 = AND；无空格 = 连续子串；只按空白分词。**
+
+| 写法 | 语义 | 说明 |
+|---|---|---|
+| `音频 设备` | 两个词独立匹配 | 可跨消息、跨 part；一段提“音频”、另一段提“设备”也算命中 |
+| `音频设备` | 连续子串 | 原文必须紧挨着写 |
+| `音频　设备` | 同普通空格 | 全角空格 U+3000 会归一化 |
+| `音频，设备` / `音频、设备` | 一个词 | 逗号/顿号/斜杠不分词，基本搜不到 |
+| `Audio Device` | ASCII 大小写不敏感 | ZCode 额外做 NFKC；Kilo/Codex 为 SQL LIKE/Python fold |
+| `上游 TTFT` | `上游` 与 `TTFT` 的 AND | 两词可分布在不同 part |
+| `上游TTFT` | 连续字符串 | 原文有空格就返回 0 |
+
+### 各来源覆盖范围
+
+| 维度 | ZCode | Kilo/OpenCode | Codex |
+|---|---|---|---|
+| 正文检索 | ✅ part 级索引（非 synthetic） | ✅ CJK/混合词；⚠️ 纯 Latin 仅 metadata | ✅ 全 JSONL |
+| CJK 2 字词 | bigram 精确 | `recall_bigram` 精确 | 子串 |
+| CJK 3+ / 混合词 | bigram 候选 + `text_fold LIKE` | bigram 候选 + `json_extract(text) LIKE` | 子串 |
+| 词可跨 part | ✅ session 级 AND | ✅ session 级 AND | ✅（同一 haystack） |
+| 标题 | 全词命中才 union | 全词命中才 union | 标题并入 haystack |
+| 当前会话 | 默认排除 `$ZCODE_SESSION_ID` | — | — |
+| 排序 | 整句 > 标题 > 权重 > 时间 | 时间倒序 | 时间倒序 |
+| 片段 | 最多 2 条 | — | — |
+
+### 实测（2026-11-19）
+
+| 查询 | ZCode | Kilo | Codex |
+|---|---:|---:|---:|
+| `音频 设备` | 19 | 10 | 13 |
+| `音频设备` | 5 | 3 | 0 |
+| `上游 TTFT` | 25 | 82 | 9 |
+| `上游TTFT` | 0 | 0 | 0 |
+
+数量差异来自语料范围，不是语义差异。详细机制、修复前后对比与反例见
+`~/.cursor/docs/tools/transcripts-search-semantics.md`。
+
+### 测试
+
+```bash
+cd ~/proj/transcripts
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+```
+
+覆盖：ZCode synthetic/fork/title/跨 part/连续串/1 字/混合词/3 字假阳/增量/重建；
+Kilo 跨 part + 标题部分命中；Codex 空格 AND / 无空格连续。
+
 ## `cursor list`
 
 列出 Cursor agent-transcripts 文件，按 mtime 倒序。

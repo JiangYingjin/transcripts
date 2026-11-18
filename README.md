@@ -34,6 +34,23 @@ transcripts kilo list | head -5
 transcripts codex list | head -5
 ```
 
+## 检索语义
+
+**空格 = AND；无空格 = 连续子串；只按空白分词。**
+
+| 写法 | 语义 |
+|---|---|
+| `音频 设备` | “音频”和“设备”独立匹配，可出现在不同消息/part |
+| `音频设备` | 原文必须连续包含“音频设备” |
+| `上游 TTFT` | “上游” + “TTFT” 的 AND |
+| `上游TTFT` | 连续字符串；原文有空格则为 0 |
+| `音频，设备` / `音频、设备` | 标点不分词，会当成一个词（不推荐） |
+
+- 全角空格会归一化为普通空格；ASCII 大小写不敏感；ZCode 会做 NFKC。
+- 三来源（ZCode / Kilo / Codex）语义一致；数量差异来自语料范围。
+- ZCode 覆盖正文（非 synthetic）；Kilo 纯 Latin 查询目前只覆盖标题/元数据；Codex 覆盖全 JSONL。
+- 详细实测、边界与反例：`~/.cursor/docs/tools/transcripts-search-semantics.md`。
+
 ## 命令概览
 
 ```
