@@ -6,10 +6,14 @@
 
 | 文件 | 行数 | 职责 | 如果你要... |
 |------|------|------|------------|
-| `cli.py` | 174 | 入口 + argparse 子命令 + 分派 | 加子命令、改参数、调输出格式 |
+| `cli.py` | 466 | 入口 + argparse 子命令 + 分派 | 加子命令、改参数、调输出格式 |
 | `cursor.py` | 165 | Cursor agent-transcripts 文件系统操作 | 改文件遍历方式、调 rg 搜索、改格式化输出 |
-| `kilocode.py` | 292 | KiloCode SQLite 查询 + MySQL 收藏 | 改 SQL 查询、调格式化规则、改收藏逻辑 |
-| `codex.py` | — | Codex JSONL 会话查询与格式化 | 改 Codex 会话路径、搜索或导出格式 |
+| `kilocode.py` | 446 | KiloCode SQLite 查询 + MySQL 收藏 | 改 SQL 查询、调格式化规则、改收藏逻辑 |
+| `codex.py` | 174 | Codex JSONL 会话查询与格式化 | 改 Codex 会话路径、搜索或导出格式 |
+| `textutil.py` | — | fold / CJK bigram / 查询分词 / LIKE 转义 | 改检索文本规范化 |
+| `zcode.py` | 469 | ZCode SQLite 会话查询、格式化、导出、检索入口 | 改 ZCode 会话字段/过滤/输出 |
+| `zcode_index.py` | 578 | ZCode part 级索引（建表、增量同步、检索、片段） | 改索引 schema/语料规则/同步策略 |
+| `tests/test_zcode_index.py` | — | ZCode 索引单元测试（stdlib unittest） | 改测试 fixture / 增加回归用例 |
 | `pyproject.toml` | 12 | 包元数据 + 入口点 | 改版本、加依赖、改命令名 |
 
 ## 🧠 关键函数指引
@@ -85,6 +89,11 @@ cmd_kilo_search → list_sessions
 | `~/.local/share/kilo-server/opencode/opencode.db` | server OpenCode DB | `kilocode.py:16` |
 | `~/.codex/session_index.jsonl` | Codex 会话索引 | `codex.py` |
 | `~/.codex/sessions/`、`~/.codex/archived_sessions/` | Codex JSONL 会话 | `codex.py` |
+| `~/.zcode/cli/db/db.sqlite` | ZCode 会话正文 + 索引派生表 | `zcode.py` / `zcode_index.py` |
+| `TRANSCRIPTS_ZCODE_DB` | 覆盖 ZCode DB 路径 | `zcode.py` |
+| `transcripts_recall_bigram` | CJK 双字倒排（写在 ZCode DB） | `zcode_index.py` |
+| `transcripts_recall_text` | 可检索正文缓存（写在 ZCode DB） | `zcode_index.py` |
+| `transcripts_recall_meta` | 水位/版本/重建状态 | `zcode_index.py` |
 | MySQL `default.kilo_favorite` | 收藏表 | `kilocode.py:234-235`（DSN 硬编码） |
 | `/var/lib/kilo/exports/` | 保存会话文件 | `kilocode.py:205` |
 | `/www/django/env.py` | MySQL 凭证来源 | `kilocode.py:227` |
@@ -104,10 +113,19 @@ cmd_kilo_search → list_sessions
 ## 🧪 测试验证
 
 ```bash
+# 单元测试
+PYTHONPATH=src python3 -m unittest discover -s tests -v
+
 # 冒烟测试：所有子命令跑通
 transcripts --help
 transcripts cursor --help
 transcripts kilo --help
+
+# ZCode 列表/搜索/详情
+transcripts zcode list | head -5
+transcripts zcode search "网络"
+transcripts zcode view sess_xxx | head -40
+transcripts zcode index --rebuild
 
 # KiloCode 列表
 transcripts kilo list | head -5
@@ -154,3 +172,20 @@ transcripts cursor view proj/path/file     # 查看文件
 ### 4. 新增导出格式（如 JSON 输出）
 
 参考 `format_session`，新建 `format_session_json` 等函数，在 `cmd_kilo_view` 中判断 `--json` 标记后调用。
+
+
+## ZCode 索引结构（2026-11-19）
+
+```
+part (ZCode 业务表)  ──扫描──►  transcripts_recall_text (rowid, part_id, session_id, role,
+                                  source, text, text_fold, text_hash, time_updated)
+                               transcripts_recall_bigram (gram, rowid)  ← CJK 双字倒排
+                               transcripts_recall_meta  (schema_version / last_rowid /
+                                  part_count / watermark_part_id / state)
+```
+
+- 只索引：`text`（`synthetic=0`）、`file.filename`、tool error、`Agent` hand-back。
+- fork / `selection_side_chat` 只索引 `message.time_created >= session.time_created` 的新内容。
+- 增量 = `rowid > last_rowid` 的新行 + 最近 `TAIL_ROWS=1500` 行按 `text_hash` 重检。
+- 检索 = CJK bigram 交集 → `text_fold LIKE` 精确校验；英文/1 字走 `text_fold LIKE`。
+- 索引写入 ZCode 生产库的派生表；`DROP TABLE transcripts_recall_*` 即回滚，CLI/Django 自动降级。

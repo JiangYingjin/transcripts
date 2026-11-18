@@ -215,3 +215,69 @@ transcripts codex save <session_id>
 ```bash
 transcripts codex search <pattern>
 ```
+
+## `zcode list`
+
+列出 ZCode 会话，按更新时间倒序。默认只显示 `interactive` + `fork`；`-a` 包含子代理/侧聊等辅助会话。
+
+```bash
+transcripts zcode list [-s PATTERN] [-a] [-n N] [--type interactive,fork,...] [--here] [--since 7d] [--json]
+```
+
+输出：
+
+```
+2026-11-19 00:10:25   84条  [zcode]  sleep guard 运行时间段查询  (sess_xxx)
+2026-11-18 23:01:58   56条  [zcode]  活在当下骗局视频转录锐评  (sess_yyy)
+```
+
+## `zcode search`
+
+按标题/正文搜索。空格分隔为 AND；CJK 走 part 级 bigram 倒排，英文走正文缓存；默认排除当前会话（`$ZCODE_SESSION_ID`）和 fork 继承前缀。
+
+```bash
+transcripts zcode search "音频 设备" [-n 20] [-a] [--here] [--since 7d] [--include-current] [--json]
+```
+
+输出每个会话一行，并在下方给出最多 2 条命中片段：
+
+```
+2026-11-16 01:26:51  154条  [zcode]  隐藏 HDMI 转 USB 采集卡的音频设备  (sess_xxx)
+    …它也给我无谓地增加了这个音频的输入输出设备。我想把音频的输入输出设备给隐藏掉。…
+```
+
+## `zcode view`
+
+查看/下载会话。默认跳过 `synthetic` 系统注入文本、`system_reminder`/`model-only` 消息；工具输出 2000 字、推理 500 字。`--full` 关闭截断，`--include-synthetic` 仅调试用。
+
+```bash
+transcripts zcode view <session_id> [-d] [-o PATH] [--full] [--include-synthetic]
+```
+
+## `zcode save`
+
+保存完整会话（不含 synthetic）到 `/var/lib/kilo/exports/`，文件名 `zcode_<标题>_<YYYYMMDD>.md`。
+
+```bash
+transcripts zcode save <session_id> [-o OUTPUT_DIR]
+```
+
+## `zcode index`
+
+维护 ZCode 正文检索索引（写在 ZCode DB 的 `transcripts_recall_*` 派生表）。首次全量约 3–5s，之后增量约 30ms。
+
+```bash
+transcripts zcode index [--rebuild] [--json]
+```
+
+## `search`（跨来源）
+
+一次搜索 ZCode / Kilo / Codex，按来源分组输出。
+
+```bash
+transcripts search "上游 TTFT" [-n 10] [--source zcode,kilo,codex] [-a] [--here] [--since 7d]
+```
+
+- ZCode：走索引，默认排除当前会话；`-a` 包含辅助会话。
+- Kilo：CJK 走 `recall_bigram` 候选 + 精确校验；`-a` 包含 server DB。
+- Codex：遍历 JSONL。

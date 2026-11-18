@@ -1,6 +1,6 @@
 # transcripts
 
-查询与导出 **KiloCode** / **OpenCode** / **Codex** / **Cursor agent-transcripts** 会话记录的 CLI 工具。
+查询与导出 **ZCode** / **KiloCode** / **OpenCode** / **Codex** / **Cursor agent-transcripts** 会话记录的 CLI 工具。
 
 ## 安装
 
@@ -8,52 +8,67 @@
 uv tool install --editable ~/proj/transcripts
 ```
 
-依赖：Python >=3.11，`pymysql`（仅收藏功能需要）。
+依赖：Python >=3.11，`pymysql`（仅收藏功能需要）。ZCode 正文检索索引使用标准库 `sqlite3`，无额外依赖。
 
 ## 快速开始
 
 ```bash
-# 列出最新 KiloCode 会话
-transcripts kilo list | head -5
+# 列出最新 ZCode 会话
+transcripts zcode list | head -5
 
-# 列出最新 Codex 会话
-transcripts codex list | head -5
+# 按正文搜索 ZCode 会话（自动维护 part 级 CJK bigram 索引）
+transcripts zcode search "音频 设备"
 
-# 查看某个会话的完整对话
-transcripts kilo view ses_xxx
+# 跨来源搜索 ZCode / Kilo / Codex
+transcripts search "上游 TTFT"
+
+# 查看 ZCode 会话（自动跳过 synthetic 系统注入文本）
+transcripts zcode view sess_xxx
 
 # 保存会话到 /var/lib/kilo/exports/
-transcripts kilo save ses_xxx
+transcripts zcode save sess_xxx
 
-# 列出 Cursor agent-transcripts 文件
-transcripts cursor list | head -5
-
-# 按内容搜索文件名
-transcripts cursor search "KiloCode"
+# 列出最新 KiloCode / Codex 会话
+transcripts kilo list | head -5
+transcripts codex list | head -5
 ```
 
 ## 命令概览
 
 ```
 transcripts
-├── cursor                    # Cursor agent-transcripts
-│   ├── list                  # 列出文件（按 mtime 倒序）
-│   ├── view <filekey>        # 查看/下载文件
-│   └── search <pat>          # 按内容搜索（rg）
+├── zcode                     # ZCode SQLite 会话
+│   ├── list                  # 列出会话（默认 interactive + fork）
+│   ├── search <pat>          # 按标题/正文搜索（空格分隔为 AND）
+│   ├── view <session_id>     # 查看会话（跳过 synthetic / 系统提醒）
+│   ├── save <session_id>     # 保存完整会话到磁盘
+│   └── index                 # 维护 transcripts_recall_* 派生索引
 ├── kilo                      # KiloCode / OpenCode SQLite 会话
 │   ├── list                  # 列出会话
 │   ├── view <session_id>     # 查看会话详情
 │   ├── save <session_id>     # 保存到磁盘
 │   ├── favorite <session_id> # 收藏/取消收藏
 │   ├── favorites             # 列出收藏
+│   └── search <pat>          # 按内容搜索（CJK 走 recall_bigram）
+├── codex                     # Codex JSONL 会话
+│   ├── list                  # 列出会话
+│   ├── view <session_id>     # 查看会话
+│   ├── save <session_id>     # 保存到磁盘
 │   └── search <pat>          # 按内容搜索
-└── codex                     # Codex JSONL 会话
-    ├── list                  # 列出会话
-    ├── view <session_id>     # 查看会话
-    ├── save <session_id>     # 保存到磁盘
-    └── search <pat>          # 按内容搜索
-
+├── cursor                    # Cursor agent-transcripts（历史数据）
+│   ├── list
+│   ├── view <filekey>
+│   └── search <pat>
+└── search <pat>              # 跨 ZCode / Kilo / Codex 检索
 ```
+
+## ZCode 检索索引
+
+- **位置**：`~/.zcode/cli/db/db.sqlite` 内的 `transcripts_recall_meta`、`transcripts_recall_bigram`、`transcripts_recall_text` 三张派生表；可随时 `DROP`，不影响 ZCode 业务表。
+- **语料**：非 `synthetic` 的 user/assistant text、附件文件名、tool error、`Agent` hand-back；不索引 reasoning、成功工具输出和系统注入文本。
+- **去重**：fork / selection_side_chat 只索引 `session.time_created` 之后的新内容，继承前缀由父会话覆盖。
+- **增量**：按 part rowid 水位 + 最近 1500 行尾部重检；首次全量约 3–5s，之后约 30ms。
+- **降级**：索引不可写时自动回退为过滤 synthetic + fork 边界后的 LIKE。
 
 ## 故障排除
 
@@ -61,11 +76,13 @@ transcripts
 |------|------|------|
 | `rg` 搜索无结果 | 未安装 ripgrep | `apt install ripgrep` |
 | MySQL 收藏不可用 | 未在 server 上运行 | 收藏功能仅限 server（需访问 `/var/run/mysqld/mysqld.sock`） |
-| 无任何会话显示 | KiloCode/Cursor/Codex 未在本机使用过 | 检查 `~/.local/share/kilo/kilo.db`、`~/.cursor/projects/` 或 `~/.codex/` 是否存在 |
+| ZCode 搜索首次较慢 | 索引尚未建立 | 首次搜索会自动构建；也可 `transcripts zcode index --rebuild` |
+| 无任何 ZCode 会话 | 未在本机使用过 ZCode | 检查 `~/.zcode/cli/db/db.sqlite` 是否存在 |
 
 ## 数据源
 
-- **KiloCode / OpenCode 会话**：本机 SQLite DB `~/.local/share/kilo/kilo.db`、`~/.local/share/opencode/opencode.db`，以及可选 server DB
-- **Codex 会话**：JSONL 文件 `~/.codex/session_index.jsonl`、`~/.codex/sessions/`、`~/.codex/archived_sessions/`
-- **Cursor agent-transcripts**：文件系统 `~/.cursor/projects/*/agent-transcripts/`
+- **ZCode 会话**：SQLite DB `~/.zcode/cli/db/db.sqlite`（可用 `TRANSCRIPTS_ZCODE_DB` 覆盖）
+- **KiloCode / OpenCode 会话**：`~/.local/share/kilo/kilo.db`、`~/.local/share/opencode/opencode.db`，以及可选 server DB
+- **Codex 会话**：`~/.codex/session_index.jsonl`、`~/.codex/sessions/`、`~/.codex/archived_sessions/`
+- **Cursor agent-transcripts**：`~/.cursor/projects/*/agent-transcripts/`（历史数据）
 - **收藏**：MySQL `default.kilo_favorite` 表

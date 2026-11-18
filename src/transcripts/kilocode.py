@@ -6,6 +6,8 @@ import sqlite3
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from .textutil import fold, like_escape, parse_terms, term_grams
+
 CHINA_TZ = ZoneInfo("Asia/Shanghai")
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
 
@@ -77,6 +79,105 @@ def _message_count(db, session_id: str) -> int:
         return 0
 
 
+def _has_bigram_table(db) -> bool:
+    try:
+        row = db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='recall_bigram'"
+        ).fetchone()
+        return row is not None
+    except sqlite3.OperationalError:
+        return False
+
+
+def _searchable_text_map(db, session_ids: list[str]) -> dict[str, str]:
+    """一次取候选会话的可检索 text part 正文，按会话拼接。"""
+    out: dict[str, list[str]] = {sid: [] for sid in session_ids}
+    for i in range(0, len(session_ids), 500):
+        chunk = session_ids[i : i + 500]
+        ph = ",".join("?" * len(chunk))
+        sql = (
+            "SELECT p.session_id, p.data FROM part p "
+            "JOIN message m ON m.id=p.message_id AND m.session_id=p.session_id "
+            f"WHERE p.session_id IN ({ph}) "
+            "AND json_extract(p.data,'$.type')='text' "
+            "AND coalesce(json_extract(p.data,'$.synthetic'),0)=0 "
+            "AND coalesce(json_extract(p.data,'$.ignored'),0)=0 "
+            "AND json_extract(m.data,'$.role') IN ('user','assistant')"
+        )
+        for sid, data in db.execute(sql, chunk):
+            try:
+                text = (json.loads(data) or {}).get("text") or ""
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if text:
+                out.setdefault(sid, []).append(text)
+    return {sid: fold("\n".join(parts)) for sid, parts in out.items()}
+
+
+def _search_session_ids(db, terms: list[str]) -> set[str] | None:
+    """CJK 词走 recall_bigram 候选 + 精确校验；无 CJK/无索引时返回 None 走旧 LIKE 路径。"""
+    cjk_terms = [t for t in terms if term_grams(t)]
+    if not cjk_terms or not _has_bigram_table(db):
+        return None
+
+    candidate: set[str] | None = None
+    for term in cjk_terms:
+        grams = term_grams(term)
+        ph = ",".join("?" * len(grams))
+        rows = db.execute(
+            "SELECT p.session_id FROM recall_bigram rb JOIN part p ON p.rowid=rb.rowid "
+            f"WHERE rb.gram IN ({ph}) GROUP BY rb.rowid HAVING count(DISTINCT rb.gram)=?",
+            (*grams, len(grams)),
+        ).fetchall()
+        matched = {r[0] for r in rows}
+        candidate = matched if candidate is None else candidate & matched
+        if not candidate:
+            break
+    if candidate is None:
+        candidate = set()
+
+    # 标题/slug 命中也纳入候选
+    title_rows: dict[str, tuple[str, str]] = {}
+    for term in terms:
+        like = f"%{like_escape(term)}%"
+        for sid, title, slug in db.execute(
+            "SELECT id, title, slug FROM session "
+            "WHERE title LIKE ? ESCAPE '\\' OR slug LIKE ? ESCAPE '\\'",
+            (like, like),
+        ):
+            title_rows[sid] = (title or "", slug or "")
+    candidate |= set(title_rows)
+
+    if not candidate:
+        return set()
+
+    # 2 字 CJK 词只有一个 bigram，倒排交集本身精确；只有 3+ 字 CJK
+    # 或混合 Latin/1 字词才需要回读正文做精确校验，避免常见 2 字词每次
+    # 搜索都扫描数百个会话的 parts。
+    needs_verify = any(not term_grams(t) for t in terms) or any(
+        len(term_grams(t)) > 1 for t in cjk_terms
+    )
+    if not needs_verify:
+        verified = set(candidate)
+        for sid, (title, slug) in title_rows.items():
+            if all(term in fold(title + " " + slug) for term in terms):
+                verified.add(sid)
+        return verified
+
+    ids = list(candidate)
+    bodies = _searchable_text_map(db, ids)
+    verified = set()
+    for sid in ids:
+        title_hay = fold(" ".join(title_rows.get(sid, ("", ""))))
+        if all(term in title_hay for term in terms):
+            verified.add(sid)
+            continue
+        hay = bodies.get(sid, "")
+        if all(term in hay for term in terms):
+            verified.add(sid)
+    return verified
+
+
 def list_sessions(search_q: str | None = None, show_all: bool = False, fav_only: bool = False) -> list[dict]:
     favorited_ids = None
     if fav_only:
@@ -92,16 +193,44 @@ def list_sessions(search_q: str | None = None, show_all: bool = False, fav_only:
             where = ""
             params = []
             if search_q:
-                where = "WHERE s.title LIKE ? OR s.slug LIKE ? OR EXISTS (SELECT 1 FROM message m WHERE m.session_id = s.id AND m.data LIKE ?)"
-                like = f"%{search_q}%"
-                params = [like, like, like]
-            rows = db.execute(
-                f"""SELECT s.id, s.project_id, s.title, s.slug,
-                           s.time_created, s.time_updated
-                    FROM session s {where}
-                    ORDER BY s.time_updated DESC""",
-                params,
-            ).fetchall()
+                terms = parse_terms(search_q)
+                matched_ids = _search_session_ids(db, terms) if terms else set()
+                if matched_ids is not None:
+                    if not matched_ids:
+                        rows = []
+                    else:
+                        ids = sorted(matched_ids)
+                        chunks = []
+                        for i in range(0, len(ids), 500):
+                            chunk = ids[i : i + 500]
+                            chunks.append("s.id IN (" + ",".join("?" * len(chunk)) + ")")
+                            params.extend(chunk)
+                        where = "WHERE " + " OR ".join(chunks)
+                        rows = db.execute(
+                            f"""SELECT s.id, s.project_id, s.title, s.slug,
+                                       s.time_created, s.time_updated
+                                FROM session s {where}
+                                ORDER BY s.time_updated DESC""",
+                            params,
+                        ).fetchall()
+                else:
+                    where = "WHERE s.title LIKE ? OR s.slug LIKE ? OR EXISTS (SELECT 1 FROM message m WHERE m.session_id = s.id AND m.data LIKE ?)"
+                    like = f"%{like_escape(search_q)}%"
+                    params = [like, like, like]
+                    rows = db.execute(
+                        f"""SELECT s.id, s.project_id, s.title, s.slug,
+                                   s.time_created, s.time_updated
+                            FROM session s {where}
+                            ORDER BY s.time_updated DESC""",
+                        params,
+                    ).fetchall()
+            else:
+                rows = db.execute(
+                    """SELECT s.id, s.project_id, s.title, s.slug,
+                               s.time_created, s.time_updated
+                        FROM session s
+                        ORDER BY s.time_updated DESC"""
+                ).fetchall()
             for r in rows:
                 if favorited_ids is not None and r["id"] not in favorited_ids:
                     continue
@@ -249,8 +378,8 @@ def _init_mysql():
     try:
         import sys
         sys.path.insert(0, os.path.expanduser("/www/django"))
-        from env import DB_USER, DB_PASSWD
         import pymysql
+        from env import DB_PASSWD, DB_USER
         from pymysql.cursors import DictCursor
 
         def mysql_exec(sql, args=()):

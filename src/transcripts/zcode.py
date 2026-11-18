@@ -1,0 +1,469 @@
+"""ZCode 会话：读取 ~/.zcode/cli/db/db.sqlite 的查询、格式化、导出与检索。"""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import sys
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from . import zcode_index
+
+CHINA_TZ = ZoneInfo("Asia/Shanghai")
+TIME_FMT = "%Y-%m-%d %H:%M:%S"
+DEFAULT_DB_PATH = os.path.expanduser("~/.zcode/cli/db/db.sqlite")
+DEFAULT_EXPORT_DIR = "/var/lib/kilo/exports"
+VISIBLE_TYPES = ("interactive", "fork")
+AUX_TYPES = ("selection_side_chat", "subagent_child", "workflow_child", "nested_workflow_child")
+
+
+def db_path() -> str:
+    return os.path.expanduser(os.environ.get("TRANSCRIPTS_ZCODE_DB") or DEFAULT_DB_PATH)
+
+
+def _connect(readonly: bool = True) -> sqlite3.Connection | None:
+    path = db_path()
+    if not os.path.isfile(path):
+        return None
+    if readonly:
+        conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30)
+    else:
+        conn = sqlite3.connect(path, timeout=30)
+        conn.execute("PRAGMA busy_timeout=15000")
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def _session_columns(conn: sqlite3.Connection) -> set[str]:
+    try:
+        return {row[1] for row in conn.execute("PRAGMA table_info(session)")}
+    except sqlite3.OperationalError:
+        return set()
+
+
+def _has_task_type(conn: sqlite3.Connection) -> bool:
+    return "task_type" in _session_columns(conn)
+
+
+def _parse_since(value: str | None) -> int | None:
+    if not value:
+        return None
+    value = value.strip()
+    now = datetime.now(CHINA_TZ)
+    try:
+        if value.endswith("d"):
+            days = int(value[:-1])
+            return int((now - timedelta(days=days)).timestamp() * 1000)
+        dt = datetime.strptime(value, "%Y-%m-%d").replace(tzinfo=CHINA_TZ)
+        return int(dt.timestamp() * 1000)
+    except (ValueError, TypeError):
+        return None
+
+
+def _project(directory: str | None, project_id: str | None) -> str:
+    if directory:
+        name = os.path.basename(directory.rstrip("/"))
+        if name:
+            return name
+    return project_id or "default"
+
+
+def _message_counts(conn: sqlite3.Connection, ids: list[str]) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for i in range(0, len(ids), 500):
+        chunk = ids[i : i + 500]
+        ph = ",".join("?" * len(chunk))
+        for sid, n in conn.execute(
+            f"SELECT session_id, count(*) FROM message WHERE session_id IN ({ph}) GROUP BY session_id",
+            chunk,
+        ):
+            counts[sid] = n
+    return counts
+
+
+def _row_to_dict(row: sqlite3.Row, conn: sqlite3.Connection, counts: dict[str, int]) -> dict:
+    sid = row["id"]
+    created = datetime.fromtimestamp((row["time_created"] or 0) / 1000, tz=CHINA_TZ)
+    updated = datetime.fromtimestamp((row["time_updated"] or 0) / 1000, tz=CHINA_TZ)
+    return {
+        "id": sid,
+        "title": (row["title"] or "").strip() or row["slug"] or sid,
+        "project": _project(row["directory"], row["project_id"]),
+        "directory": row["directory"] or "",
+        "db_label": "zcode",
+        "task_type": (row["task_type"] if "task_type" in row.keys() else None) or "interactive",  # noqa: SIM118
+        "time_created": created.strftime(TIME_FMT),
+        "time_created_ts": row["time_created"] or 0,
+        "time_updated": updated.strftime(TIME_FMT),
+        "time_updated_ts": row["time_updated"] or 0,
+        "msg_count": counts.get(sid, 0),
+        "hits": 0,
+        "snippets": [],
+    }
+
+
+def _type_filter(show_all: bool, types: tuple[str, ...] | None) -> tuple[str, ...] | None:
+    if types:
+        return types
+    if show_all:
+        return None
+    return VISIBLE_TYPES
+
+
+def list_sessions(
+    search_q: str | None = None,
+    *,
+    show_all: bool = False,
+    limit: int | None = None,
+    types: tuple[str, ...] | None = None,
+    here: bool = False,
+    since: str | None = None,
+    include_current: bool = False,
+    quiet: bool = False,
+) -> list[dict]:
+    if search_q:
+        return search_sessions(
+            search_q,
+            show_all=show_all,
+            limit=limit,
+            types=types,
+            here=here,
+            since=since,
+            include_current=include_current,
+            quiet=quiet,
+        )
+
+    conn = _connect(readonly=True)
+    if conn is None:
+        return []
+    try:
+        cols = _session_columns(conn)
+        where = []
+        params: list = []
+        if "time_deleted" in cols:
+            where.append("time_deleted IS NULL")
+        allowed = _type_filter(show_all, types)
+        if allowed and "task_type" in cols:
+            where.append("task_type IN (" + ",".join("?" * len(allowed)) + ")")
+            params.extend(allowed)
+        if here:
+            directory = os.environ.get("ZCODE_PROJECT_DIR")
+            workspace = os.environ.get("ZCODE_WORKSPACE_IDENTITY")
+            if directory:
+                where.append("directory = ?")
+                params.append(directory)
+            elif workspace and "workspace_id" in cols:
+                where.append("workspace_id = ?")
+                params.append(workspace)
+        sql = (
+            "SELECT id, title, slug, directory, project_id, time_created, time_updated"
+            + (", task_type" if "task_type" in cols else "")
+            + " FROM session"
+            + (" WHERE " + " AND ".join(where) if where else "")
+            + " ORDER BY time_updated DESC"
+        )
+        if limit:
+            sql += " LIMIT ?"
+            params.append(limit)
+        rows = conn.execute(sql, params).fetchall()
+        counts = _message_counts(conn, [r["id"] for r in rows])
+        return [_row_to_dict(r, conn, counts) for r in rows]
+    finally:
+        conn.close()
+
+
+def search_sessions(
+    query: str,
+    *,
+    show_all: bool = False,
+    limit: int | None = None,
+    types: tuple[str, ...] | None = None,
+    here: bool = False,
+    since: str | None = None,
+    include_current: bool = False,
+    quiet: bool = False,
+) -> list[dict]:
+    current = None if include_current else os.environ.get("ZCODE_SESSION_ID")
+    here_dir = os.environ.get("ZCODE_PROJECT_DIR") if here else None
+    here_workspace = os.environ.get("ZCODE_WORKSPACE_IDENTITY") if here else None
+    allowed = _type_filter(show_all, types)
+    since_ms = _parse_since(since)
+
+    conn = _connect(readonly=False)
+    if conn is not None:
+        try:
+            stats = zcode_index.sync(conn)
+            if not quiet and stats.get("rebuilt"):
+                print(
+                    f"[transcripts] zcode 索引已重建：{stats['indexed_parts']} parts / "
+                    f"{stats['indexed_grams']} grams / {stats['seconds']}s",
+                    file=sys.stderr,
+                    flush=True,
+                )
+            rows = zcode_index.search(
+                conn,
+                query,
+                types=allowed,
+                exclude_session_id=current,
+                since_ms=since_ms,
+                here_dir=here_dir,
+                here_workspace=here_workspace,
+                limit=limit,
+            )
+            return _attach_meta(conn, rows)
+        except (sqlite3.Error, OSError):
+            pass
+        finally:
+            conn.close()
+
+    # 索引不可写/损坏：降级为过滤后的 LIKE
+    conn = _connect(readonly=True)
+    if conn is None:
+        return []
+    try:
+        rows = zcode_index.search_fallback(
+            conn,
+            query,
+            types=allowed,
+            exclude_session_id=current,
+            limit=limit,
+        )
+        return _attach_meta(conn, rows)
+    finally:
+        conn.close()
+
+
+def _attach_meta(conn: sqlite3.Connection, rows: list[dict]) -> list[dict]:
+    if not rows:
+        return []
+    ids = [r["id"] for r in rows]
+    counts = _message_counts(conn, ids)
+    cols = _session_columns(conn)
+    meta: dict[str, sqlite3.Row] = {}
+    for i in range(0, len(ids), 500):
+        chunk = ids[i : i + 500]
+        ph = ",".join("?" * len(chunk))
+        select = "id, title, slug, directory, project_id, time_created, time_updated"
+        if "task_type" in cols:
+            select += ", task_type"
+        for row in conn.execute(f"SELECT {select} FROM session WHERE id IN ({ph})", chunk):
+            meta[row["id"]] = row
+    out = []
+    for item in rows:
+        row = meta.get(item["id"])
+        if not row:
+            continue
+        base = _row_to_dict(row, conn, counts)
+        base["hits"] = item.get("hits", 0)
+        base["snippets"] = item.get("snippets", [])
+        out.append(base)
+    return out
+
+
+def get_session_meta(session_id: str) -> dict | None:
+    conn = _connect(readonly=True)
+    if conn is None:
+        return None
+    try:
+        row = conn.execute(
+            "SELECT title, slug, directory, project_id, time_created FROM session WHERE id=?",
+            (session_id,),
+        ).fetchone()
+        if not row:
+            return None
+        created = datetime.fromtimestamp((row["time_created"] or 0) / 1000, tz=CHINA_TZ)
+        return {
+            "title": (row["title"] or "").strip() or row["slug"] or session_id,
+            "created": created,
+            "directory": row["directory"] or "",
+        }
+    finally:
+        conn.close()
+
+
+def _trunc(text: str, limit: int | None) -> str:
+    if limit is None or len(text) <= limit:
+        return text
+    return text[:limit] + "…"
+
+
+def _strip_agent_frame(text: str) -> str:
+    marker = "report follows:"
+    idx = text.find(marker)
+    if idx != -1:
+        text = text[idx + len(marker) :]
+    return "\n".join(line.removeprefix("  ") for line in text.splitlines()).strip()
+
+
+def format_session(
+    session_id: str,
+    *,
+    full: bool = False,
+    include_synthetic: bool = False,
+) -> str:
+    conn = _connect(readonly=True)
+    if conn is None:
+        return "（数据库不存在）"
+    try:
+        srow = conn.execute("SELECT * FROM session WHERE id=?", (session_id,)).fetchone()
+        if not srow:
+            return "（会话不存在）"
+        title = (srow["title"] or "").strip() or srow["slug"] or session_id
+        directory = srow["directory"] or ""
+        created = datetime.fromtimestamp((srow["time_created"] or 0) / 1000, tz=CHINA_TZ)
+        updated = datetime.fromtimestamp((srow["time_updated"] or 0) / 1000, tz=CHINA_TZ)
+        task_type = srow["task_type"] if "task_type" in srow.keys() else "interactive"  # noqa: SIM118
+
+        meta = [
+            f"项目：{_project(directory, srow['project_id'])}",
+            f"类型：{task_type or 'interactive'}",
+            "来源：zcode",
+            f"创建时间：{created.strftime(TIME_FMT)}",
+            f"更新时间：{updated.strftime(TIME_FMT)}",
+        ]
+        if directory:
+            meta.insert(1, f"工作区：{directory}")
+
+        messages = conn.execute(
+            "SELECT id, data, time_created, sequence FROM message "
+            "WHERE session_id=? ORDER BY sequence, time_created, id",
+            (session_id,),
+        ).fetchall()
+        parts = conn.execute(
+            "SELECT message_id, data, sequence, time_created, id FROM part "
+            "WHERE session_id=? ORDER BY sequence, time_created, id",
+            (session_id,),
+        ).fetchall()
+        by_message: dict[str, list[dict]] = {}
+        for part in parts:
+            try:
+                by_message.setdefault(part["message_id"], []).append(json.loads(part["data"]))
+            except (TypeError, json.JSONDecodeError):
+                continue
+
+        lines = [f"# {title}", " ｜ ".join(meta), ""]
+        tool_input_limit = None if full else 1000
+        tool_output_limit = None if full else 2000
+        error_limit = None if full else 1000
+        reasoning_limit = None if full else 500
+
+        for msg in messages:
+            try:
+                mdata = json.loads(msg["data"])
+            except (TypeError, json.JSONDecodeError):
+                continue
+            role = (mdata.get("role") or "").lower()
+            if role not in ("user", "assistant"):
+                continue
+            if (mdata.get("visibility") or "") == "model-only":
+                continue
+            kind = (mdata.get("semantics") or {}).get("kind")
+            if role == "user" and kind not in (None, "user_prompt", "compact_summary"):
+                continue
+            if role == "assistant" and kind not in (None, "assistant_response", "timeline_event"):
+                continue
+
+            content: list[str] = []
+            for pdata in by_message.get(msg["id"], []):
+                ptype = pdata.get("type", "")
+                if ptype == "text":
+                    text = pdata.get("text") or ""
+                    if not text.strip():
+                        continue
+                    if pdata.get("synthetic") and not include_synthetic:
+                        continue
+                    content.append(text)
+                elif ptype == "reasoning":
+                    text = pdata.get("text") or ""
+                    if text.strip():
+                        content.append(f"[推理] {_trunc(text, reasoning_limit)}")
+                elif ptype == "tool":
+                    state = pdata.get("state") or {}
+                    name = pdata.get("tool") or "unknown_tool"
+                    inp = state.get("input")
+                    snippet = f"[工具: {name}]"
+                    if inp:
+                        snippet += f" 输入: {_trunc(json.dumps(inp, ensure_ascii=False), tool_input_limit)}"
+                    out = state.get("output") or ""
+                    if out:
+                        if name == "Agent":
+                            out = _strip_agent_frame(out)
+                        snippet += f"\n输出: {_trunc(out, tool_output_limit)}"
+                    err = state.get("error") or ""
+                    if err:
+                        snippet += f"\n错误: {_trunc(err, error_limit)}"
+                    content.append(snippet)
+                elif ptype == "patch":
+                    text = pdata.get("text") or pdata.get("patch") or ""
+                    if text.strip():
+                        content.append(f"[编辑差异]\n{text}")
+                elif ptype == "timeline":
+                    ttype = pdata.get("timelineType")
+                    if ttype == "model_change":
+                        model = (pdata.get("toModel") or {}).get("label") or (
+                            pdata.get("toModel") or {}
+                        ).get("modelID")
+                        content.append(f"[模型切换 → {model or '?'}]")
+                    elif ttype == "context_compaction":
+                        content.append("[上下文压缩]")
+                    elif ttype == "session_fork":
+                        content.append("[会话分叉]")
+                    elif ttype == "goal_verification":
+                        content.append("[目标校验]")
+                elif ptype == "compaction":
+                    content.append("[上下文压缩]")
+                elif ptype == "file":
+                    name = pdata.get("filename") or os.path.basename(pdata.get("url") or "")
+                    if name:
+                        content.append(f"[附件: {name}]")
+
+            body = "\n\n".join(x for x in content if x and x.strip())
+            if body:
+                lines.append("## User" if role == "user" else "## Assistant")
+                lines.append("")
+                lines.append(body)
+                lines.append("")
+        return "\n".join(lines)
+    finally:
+        conn.close()
+
+
+def _safe_title(title: str) -> str:
+    return "".join(c if c.isalnum() or c in " _-." else "_" for c in title).strip()[:60]
+
+
+def save_session(session_id: str, output_dir: str = DEFAULT_EXPORT_DIR) -> str:
+    body = format_session(session_id, full=True)
+    if body in ("会话不存在", "（会话不存在）", "（数据库不存在）"):
+        raise FileNotFoundError(f"会话不存在: {session_id}")
+    os.makedirs(output_dir, exist_ok=True)
+    meta = get_session_meta(session_id)
+    title = meta["title"] if meta else session_id
+    created = meta["created"].strftime("%Y%m%d") if meta else ""
+    suffix = f"_{created}" if created else ""
+    path = os.path.join(output_dir, f"zcode_{_safe_title(title)}{suffix}.md")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(body)
+    return path
+
+
+def index_stats(rebuild: bool = False) -> dict:
+    conn = _connect(readonly=False)
+    if conn is None:
+        raise RuntimeError(f"ZCode 数据库不存在: {db_path()}")
+    try:
+        return zcode_index.sync(conn, rebuild=rebuild)
+    finally:
+        conn.close()
+
+
+def session_exists(session_id: str) -> bool:
+    conn = _connect(readonly=True)
+    if conn is None:
+        return False
+    try:
+        return conn.execute("SELECT 1 FROM session WHERE id=?", (session_id,)).fetchone() is not None
+    finally:
+        conn.close()
