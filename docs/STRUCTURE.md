@@ -9,6 +9,7 @@
 | `cli.py` | 174 | 入口 + argparse 子命令 + 分派 | 加子命令、改参数、调输出格式 |
 | `cursor.py` | 165 | Cursor agent-transcripts 文件系统操作 | 改文件遍历方式、调 rg 搜索、改格式化输出 |
 | `kilocode.py` | 292 | KiloCode SQLite 查询 + MySQL 收藏 | 改 SQL 查询、调格式化规则、改收藏逻辑 |
+| `codex.py` | — | Codex JSONL 会话查询与格式化 | 改 Codex 会话路径、搜索或导出格式 |
 | `pyproject.toml` | 12 | 包元数据 + 入口点 | 改版本、加依赖、改命令名 |
 
 ## 🧠 关键函数指引
@@ -82,6 +83,8 @@ cmd_kilo_search → list_sessions
 | `~/.local/share/opencode/opencode.db` | 本机 OpenCode DB | `kilocode.py:14` |
 | `~/.local/share/kilo-server/kilo/kilo.db` | server KiloCode DB | `kilocode.py:15` |
 | `~/.local/share/kilo-server/opencode/opencode.db` | server OpenCode DB | `kilocode.py:16` |
+| `~/.codex/session_index.jsonl` | Codex 会话索引 | `codex.py` |
+| `~/.codex/sessions/`、`~/.codex/archived_sessions/` | Codex JSONL 会话 | `codex.py` |
 | MySQL `default.kilo_favorite` | 收藏表 | `kilocode.py:234-235`（DSN 硬编码） |
 | `/var/lib/kilo/exports/` | 保存会话文件 | `kilocode.py:205` |
 | `/www/django/env.py` | MySQL 凭证来源 | `kilocode.py:227` |

@@ -1,10 +1,9 @@
-"""transcripts CLI — 查询与导出 KiloCode / Cursor agent-transcripts 会话记录。"""
+"""transcripts CLI — 查询与导出多种 Agent 会话记录。"""
 
 import argparse
-import os
 import sys
 
-from . import cursor, kilocode
+from . import codex, cursor, kilocode
 
 
 def cmd_cursor_list(args):
@@ -93,6 +92,46 @@ def cmd_kilo_favorite(args):
     print("已收藏" if favorited else "已取消收藏")
 
 
+def cmd_codex_list(args):
+    sessions = codex.list_sessions(search_q=args.search)
+    if not sessions:
+        print("（无会话）")
+        return
+    for s in sessions:
+        print(f"{s['updated']}  {s['msg_count']:>3}条  [codex]  {s['title']}  ({s['id']})")
+
+
+def cmd_codex_view(args):
+    body = codex.format_session(args.session_id)
+    if body == "（会话不存在）":
+        print(body, file=sys.stderr)
+        sys.exit(1)
+    if args.download:
+        out_path = args.output or f"{args.session_id}.md"
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write(body)
+        print(f"已保存到 {out_path}")
+    else:
+        print(body)
+
+
+def cmd_codex_save(args):
+    try:
+        print(codex.save_session(args.session_id))
+    except FileNotFoundError as e:
+        print(e, file=sys.stderr)
+        sys.exit(1)
+
+
+def cmd_codex_search(args):
+    sessions = codex.list_sessions(search_q=args.pattern)
+    if not sessions:
+        print("（无匹配）")
+        return
+    for s in sessions:
+        print(f"{s['updated']}  [codex]  {s['title']}  ({s['id']})")
+
+
 def cmd_kilo_favorites(args):
     favs = kilocode.list_favorites()
     if not favs:
@@ -114,7 +153,7 @@ def cmd_kilo_search(args):
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="transcripts",
-        description="查询与导出 KiloCode / Cursor agent-transcripts 会话记录",
+        description="查询与导出 KiloCode / OpenCode / Codex / Cursor 会话记录",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -168,6 +207,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("pattern", help="搜索关键词")
     p.add_argument("-a", "--all", action="store_true", help="包含 server DB")
     p.set_defaults(func=cmd_kilo_search)
+
+    cp = sub.add_parser("codex", help="Codex 会话操作")
+    csub = cp.add_subparsers(dest="subcommand", required=True)
+
+    p = csub.add_parser("list", help="列出 Codex 会话")
+    p.add_argument("-s", "--search", help="按标题/内容搜索")
+    p.set_defaults(func=cmd_codex_list)
+
+    p = csub.add_parser("view", help="查看或下载 Codex 会话")
+    p.add_argument("session_id")
+    p.add_argument("-d", "--download", action="store_true", help="下载为 Markdown")
+    p.add_argument("-o", "--output", help="下载保存路径")
+    p.set_defaults(func=cmd_codex_view)
+
+    p = csub.add_parser("save", help="保存 Codex 会话")
+    p.add_argument("session_id")
+    p.set_defaults(func=cmd_codex_save)
+
+    p = csub.add_parser("search", help="按内容搜索 Codex 会话")
+    p.add_argument("pattern")
+    p.set_defaults(func=cmd_codex_search)
 
     return parser
 

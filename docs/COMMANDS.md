@@ -187,3 +187,31 @@ transcripts kilo search <pattern> [-a]
 2026-07-05 14:13:50  [kilo]  Django Transcripts CLI  (ses_xxx)
 2026-07-04 12:00:00  [kilo]  Another Session  (ses_yyy)
 ```
+
+## `codex list`
+
+列出本机 Codex 会话，读取 `~/.codex/session_index.jsonl` 与 `~/.codex/sessions/`、`~/.codex/archived_sessions/`。
+
+```bash
+transcripts codex list [-s PATTERN]
+```
+
+## `codex view`
+
+```bash
+transcripts codex view <session_id> [-d] [-o PATH]
+```
+
+## `codex save`
+
+```bash
+transcripts codex save <session_id>
+```
+
+保存到 `/var/lib/kilo/exports/`。
+
+## `codex search`
+
+```bash
+transcripts codex search <pattern>
+```
