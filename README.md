@@ -22,6 +22,8 @@ transcripts zcode search "音频 设备"
 
 # 跨来源搜索 ZCode / Kilo / Codex
 transcripts search "上游 TTFT"
+# 多词也可以直接跟写，等价于引号合并
+transcripts search 上游 TTFT
 
 # 查看 ZCode 会话（自动跳过 synthetic 系统注入文本）
 transcripts zcode view sess_xxx
@@ -47,6 +49,7 @@ transcripts codex list | head -5
 | `音频，设备` / `音频、设备` | 标点不分词，会当成一个词（不推荐） |
 
 - 全角空格会归一化为普通空格；ASCII 大小写不敏感；ZCode 会做 NFKC。
+- **多个词可直接跟写**：`search a b c` 与 `search "a b c"` 等价（位置参数会用空格合并），选项可写在词前或词后。
 - 三来源（ZCode / Kilo / Codex）语义一致；数量差异来自语料范围。
 - ZCode 覆盖正文（非 synthetic）；Kilo 纯 Latin 查询目前只覆盖标题/元数据；Codex 覆盖全 JSONL。
 - 详细实测、边界与反例：`~/.cursor/docs/tools/transcripts-search-semantics.md`。

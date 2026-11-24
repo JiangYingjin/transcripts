@@ -16,6 +16,19 @@
 | `上游 TTFT` | `上游` 与 `TTFT` 的 AND | 两词可分布在不同 part |
 | `上游TTFT` | 连续字符串 | 原文有空格就返回 0 |
 
+### 入参形式
+
+`search` 的查询串既可以用引号包成一个参数，也可以把多个词直接跟在命令后面：
+
+```bash
+transcripts search "国际 职位 5000"     # 引号写法
+transcripts search 国际 职位 5000       # 裸多词写法，等价
+transcripts search 国际 职位 -n 30      # 选项可写在词后（也可写在词前）
+```
+
+位置参数会在解析后用空格合并成一个查询串，因此两种写法语义完全一致，按上面的规则分词。
+`cursor search` 例外：其参数直接交给 `rg`，多个词会合并为同一个 pattern（含空格）。
+
 ### 各来源覆盖范围
 
 | 维度 | ZCode | Kilo/OpenCode | Codex |
@@ -104,7 +117,7 @@ transcripts cursor view www-django/session123/session123.jsonl -d -o output.json
 按文件内容搜索（rg），输出匹配的文件标识。
 
 ```bash
-transcripts cursor search <pattern>
+transcripts cursor search <pattern...>
 ```
 
 | 参数 | 类型 | 默认 | 说明 |
@@ -222,7 +235,7 @@ ses_yyy  WSL 备份排查
 按内容搜索会话（标题、slug、消息内容）。**空格 = AND**，每个词可跨 part 命中；**无空格 = 连续子串**。CJK 走 `recall_bigram`，3+ 字/混合词对正文做 SQL LIKE 精确校验；纯 Latin 查询目前只覆盖标题/slug/message 元数据。
 
 ```bash
-transcripts kilo search <pattern> [-a]
+transcripts kilo search <pattern...> [-a]
 ```
 
 | 参数 | 类型 | 默认 | 说明 |
@@ -262,7 +275,7 @@ transcripts codex save <session_id>
 ## `codex search`
 
 ```bash
-transcripts codex search <pattern>
+transcripts codex search <pattern...>
 ```
 
 **空格 = AND**，每个词独立匹配；**无空格 = 连续子串**（与 ZCode/Kilo 一致）。
@@ -288,6 +301,7 @@ transcripts zcode list [-s PATTERN] [-a] [-n N] [--type interactive,fork,...] [-
 
 ```bash
 transcripts zcode search "音频 设备" [-n 20] [-a] [--here] [--since 7d] [--include-current] [--json]
+transcripts zcode search 音频 设备 [-n 20]   # 裸多词等价写法
 ```
 
 输出每个会话一行，并在下方给出最多 2 条命中片段：
@@ -327,6 +341,7 @@ transcripts zcode index [--rebuild] [--json]
 
 ```bash
 transcripts search "上游 TTFT" [-n 10] [--source zcode,kilo,codex] [-a] [--here] [--since 7d]
+transcripts search 上游 TTFT [-n 10]   # 裸多词等价写法
 ```
 
 - ZCode：走索引，默认排除当前会话；`-a` 包含辅助会话。

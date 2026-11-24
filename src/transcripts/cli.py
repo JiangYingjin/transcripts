@@ -333,7 +333,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_cursor_view)
 
     p = csub.add_parser("search", help="按内容搜索文件（rg）")
-    p.add_argument("pattern", help="搜索关键词")
+    p.add_argument("pattern", nargs="+", help="rg 模式；多个词合并为同一 pattern")
     p.set_defaults(func=cmd_cursor_search)
 
     # kilocode
@@ -365,7 +365,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_kilo_favorites)
 
     p = ksub.add_parser("search", help="按内容搜索会话")
-    p.add_argument("pattern", help="搜索关键词")
+    p.add_argument("pattern", nargs="+", help="搜索关键词（多个词可直接跟写，空格为 AND）")
     p.add_argument("-a", "--all", action="store_true", help="包含 server DB")
     p.set_defaults(func=cmd_kilo_search)
 
@@ -387,7 +387,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_codex_save)
 
     p = csub.add_parser("search", help="按内容搜索 Codex 会话")
-    p.add_argument("pattern")
+    p.add_argument("pattern", nargs="+", help="搜索关键词（多个词可直接跟写，空格为 AND）")
     p.set_defaults(func=cmd_codex_search)
 
     # zcode
@@ -407,7 +407,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_zcode_list)
 
     p = zsub.add_parser("search", help="按正文搜索 ZCode 会话")
-    p.add_argument("pattern", help="搜索关键词（空格分隔为 AND）")
+    p.add_argument("pattern", nargs="+", help="搜索关键词（多个词可直接跟写，空格为 AND）")
     p.add_argument("-a", "--all", action="store_true", help="包含子代理/侧聊等辅助会话")
     p.add_argument("-n", "--limit", type=int, default=20, help="最多显示条数（默认 20）")
     p.add_argument("--type", help="会话类型，逗号分隔")
@@ -438,7 +438,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     # 跨来源搜索
     p = sub.add_parser("search", help="跨 ZCode / Kilo / Codex 搜索会话")
-    p.add_argument("pattern", help="搜索关键词（空格分隔为 AND）")
+    p.add_argument("pattern", nargs="+", help="搜索关键词（多个词可直接跟写，空格为 AND）")
     p.add_argument("--source", default="zcode,kilo,codex", help="来源：zcode,kilo,codex")
     p.add_argument("-n", "--limit", type=int, default=10, help="每个来源最多条数（默认 10）")
     p.add_argument("-a", "--all", action="store_true", help="包含所有会话/DB")
@@ -449,9 +449,17 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def merge_pattern_args(args):
+    """把 search 的多个位置参数合并为一个空格串：`search a b` 等价于 `search "a b"`。"""
+    pattern = getattr(args, "pattern", None)
+    if isinstance(pattern, list):
+        args.pattern = " ".join(pattern)
+
+
 def main():
     parser = build_parser()
     args = parser.parse_args()
+    merge_pattern_args(args)
     try:
         args.func(args)
     except BrokenPipeError:
