@@ -3,7 +3,7 @@ name = "transcripts"
 version = "0.2.0"
 description = "CLI 工具：查询、检索与导出 ZCode / KiloCode / OpenCode / Codex / Cursor 会话记录"
 requires-python = ">=3.11"
-dependencies = ["pymysql>=1.0"]
+dependencies = ["pymysql>=1.0", "zstandard>=0.22"]
 
 [project.scripts]
 transcripts = "transcripts.cli:main"

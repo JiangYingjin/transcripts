@@ -1,7 +1,10 @@
-"""Codex 会话：读取 ~/.codex 下的 JSONL rollout 记录。"""
+"""Codex 会话：读取 ~/.codex 下的 JSONL / JSONL.ZST rollout 记录。"""
 
+import io
 import json
 import os
+import shutil
+import subprocess
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -16,23 +19,85 @@ SESSION_ROOTS = (
     os.path.join(CODEX_HOME, "archived_sessions"),
 )
 
+# 长后缀在前：避免 ".jsonl.zst" 被当成 ".jsonl" 截断
+SESSION_SUFFIXES = (".jsonl.zst", ".jsonl")
+# zstandard 包不可用时的兜底二进制（PATH 之外再试常见绝对路径）
+ZSTD_FALLBACKS = ("/usr/bin/zstd", "/usr/local/bin/zstd", "/usr/local/miniforge3/bin/zstd")
 
-def _session_id(path: str) -> str:
-    for record in _read_records(path):
-        if record.get("type") == "session_meta":
-            payload = record.get("payload") or {}
-            return payload.get("session_id") or payload.get("id") or ""
-    return os.path.basename(path).removesuffix(".jsonl")
+
+def _strip_session_suffix(name: str) -> str:
+    for suffix in SESSION_SUFFIXES:
+        if name.endswith(suffix):
+            return name[: -len(suffix)]
+    return name
+
+
+def _iter_lines(path: str):
+    """按行产出文本；.jsonl.zst 流式解压，不整体载入内存。"""
+    if path.endswith(".zst"):
+        yield from _zstd_lines(path)
+        return
+    with open(path, encoding="utf-8") as f:
+        yield from f
+
+
+def _zstd_lines(path: str):
+    """解压错误统一转为 OSError（按不可读文件跳过）；缺后端则抛出清晰错误。"""
+
+    try:
+        yield from _zstd_lines_inner(path)
+    except (OSError, RuntimeError):
+        raise
+    except Exception as exc:  # zstandard.ZstdError 等
+        raise OSError(f"zstd 解压失败：{path}: {exc}") from exc
+
+
+def _zstd_lines_inner(path: str):
+    try:
+        import zstandard
+    except ImportError:
+        zstandard = None
+
+    if zstandard is not None:
+        with open(path, "rb") as raw, zstandard.ZstdDecompressor().stream_reader(raw) as reader:
+            with io.TextIOWrapper(reader, encoding="utf-8", errors="replace") as text:
+                yield from text
+        return
+
+    exe = next(
+        (p for p in (shutil.which("zstd"), *ZSTD_FALLBACKS) if p and os.path.exists(p)),
+        None,
+    )
+    if not exe:
+        raise RuntimeError(
+            "读取 .jsonl.zst 需要 Python 包 zstandard 或系统 zstd 命令，请安装其中之一"
+        )
+    proc = subprocess.Popen(
+        [exe, "-dc", os.fspath(path)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+    try:
+        with io.TextIOWrapper(proc.stdout, encoding="utf-8", errors="replace") as text:
+            yield from text
+    finally:
+        stderr = proc.stderr.read() if proc.stderr else b""
+        if proc.stderr:
+            proc.stderr.close()
+        code = proc.wait()
+    if code != 0:
+        raise OSError(
+            f"zstd 解压失败（exit {code}）：{path}: {stderr.decode('utf-8', 'replace').strip()}"
+        )
 
 
 def _read_records(path: str):
     try:
-        with open(path, encoding="utf-8") as f:
-            for line in f:
-                try:
-                    yield json.loads(line)
-                except json.JSONDecodeError:
-                    continue
+        for line in _iter_lines(path):
+            try:
+                yield json.loads(line)
+            except json.JSONDecodeError:
+                continue
     except OSError:
         return
 
@@ -43,8 +108,40 @@ def _iter_files():
             continue
         for dirpath, _dirs, names in os.walk(root):
             for name in names:
-                if name.endswith(".jsonl"):
+                if name.endswith(SESSION_SUFFIXES):
                     yield os.path.join(dirpath, name)
+
+
+def _session_id(path: str) -> str:
+    for record in _read_records(path):
+        if record.get("type") == "session_meta":
+            payload = record.get("payload") or {}
+            return payload.get("session_id") or payload.get("id") or ""
+    return _strip_session_suffix(os.path.basename(path))
+
+
+def _scan(path: str, with_text: bool = False):
+    """单次遍历取 sid / session_meta / 消息数 /（可选）正文。
+
+    压缩 rollout 单文件可达上百 MB，list 时避免为同一文件重复解压多次。
+    """
+    sid = ""
+    meta: dict = {}
+    msg_count = 0
+    chunks: list[str] = []
+    for record in _read_records(path):
+        rtype = record.get("type")
+        if rtype == "session_meta":
+            if not meta:
+                meta = record.get("payload") or {}
+                sid = meta.get("session_id") or meta.get("id") or ""
+        elif rtype == "response_item" and (record.get("payload") or {}).get("type") == "message":
+            msg_count += 1
+        if with_text:
+            chunks.append(_record_text(record))
+    if not sid:
+        sid = _strip_session_suffix(os.path.basename(path))
+    return sid, meta, msg_count, ("\n".join(chunks) if with_text else None)
 
 
 def _load_index() -> dict[str, dict]:
@@ -85,10 +182,11 @@ def _record_text(record: dict) -> str:
     ).strip()
 
 
-def _metadata(path: str, index: dict[str, dict]) -> dict:
-    sid = _session_id(path)
+def _metadata(path: str, index: dict[str, dict], sid: str = "", meta: dict | None = None) -> dict:
+    sid = sid or _session_id(path)
     row = index.get(sid, {})
-    meta: dict = next((r.get("payload", {}) for r in _read_records(path) if r.get("type") == "session_meta"), {})
+    if meta is None:
+        meta = next((r.get("payload", {}) for r in _read_records(path) if r.get("type") == "session_meta"), {})
     timestamp = row.get("updated_at") or meta.get("timestamp") or ""
     try:
         updated = datetime.fromisoformat(timestamp)
@@ -103,33 +201,35 @@ def _metadata(path: str, index: dict[str, dict]) -> dict:
 
 def list_sessions(search_q: str | None = None) -> list[dict]:
     index = _load_index()
-    result = []
+    terms = parse_terms(search_q) if search_q else []
+    # 同一会话续跑会拆成多个 rollout 文件（同 session_id）；按 id 去重，
+    # 展示最新一段，但检索命中取各段并集。
+    newest: dict[str, dict] = {}
+    hits: dict[str, bool] = {}
     for path in _iter_files():
-        meta = _metadata(path, index)
-        if search_q:
-            terms = parse_terms(search_q)
-            if terms:
-                haystack = fold(
-                    meta["title"] + "\n"
-                    + "\n".join(_record_text(record) for record in _read_records(path))
-                )
-                if not all(term in haystack for term in terms):
-                    continue
-        meta["msg_count"] = sum(
-            1 for record in _read_records(path)
-            if record.get("type") == "response_item"
-            and (record.get("payload") or {}).get("type") == "message"
-        )
-        result.append(meta)
+        sid, meta_payload, msg_count, haystack = _scan(path, with_text=bool(terms))
+        meta = _metadata(path, index, sid=sid, meta=meta_payload)
+        meta["msg_count"] = msg_count
+        hit = not terms or all(term in fold(meta["title"] + "\n" + (haystack or "")) for term in terms)
+        hits[sid] = hits.get(sid, False) or hit
+        prev = newest.get(sid)
+        if prev is None or meta["updated_ts"] >= prev["updated_ts"]:
+            newest[sid] = meta
+    result = [meta for sid, meta in newest.items() if hits[sid]]
     result.sort(key=lambda item: item["updated_ts"], reverse=True)
     return result
 
 
 def _session_path(session_id: str) -> str | None:
-    for path in _iter_files():
-        if _session_id(path) == session_id:
-            return path
-    return None
+    # 新 rollout 文件名含 session_id，先按文件名筛选，避免对全部文件解压
+    candidates = [path for path in _iter_files() if session_id in os.path.basename(path)]
+    matches = [path for path in candidates if _session_id(path) == session_id]
+    if not matches:
+        matches = [path for path in _iter_files() if path not in candidates and _session_id(path) == session_id]
+    if not matches:
+        return None
+    index = _load_index()
+    return max(matches, key=lambda path: _metadata(path, index)["updated_ts"])
 
 
 def format_session(session_id: str) -> str:

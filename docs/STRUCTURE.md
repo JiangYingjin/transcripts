@@ -9,12 +9,13 @@
 | `cli.py` | 466 | 入口 + argparse 子命令 + 分派 | 加子命令、改参数、调输出格式 |
 | `cursor.py` | 165 | Cursor agent-transcripts 文件系统操作 | 改文件遍历方式、调 rg 搜索、改格式化输出 |
 | `kilocode.py` | 446 | KiloCode SQLite 查询 + MySQL 收藏 | 改 SQL 查询、调格式化规则、改收藏逻辑 |
-| `codex.py` | 174 | Codex JSONL 会话查询与格式化 | 改 Codex 会话路径、搜索或导出格式 |
+| `codex.py` | 278 | Codex JSONL / JSONL.ZST 会话查询与格式化 | 改 Codex 会话路径、搜索、解压方式或导出格式 |
 | `textutil.py` | — | fold / CJK bigram / 查询分词 / LIKE 转义 | 改检索文本规范化 |
 | `zcode.py` | 469 | ZCode SQLite 会话查询、格式化、导出、检索入口 | 改 ZCode 会话字段/过滤/输出 |
 | `zcode_index.py` | 578 | ZCode part 级索引（建表、增量同步、检索、片段） | 改索引 schema/语料规则/同步策略 |
 | `tests/test_zcode_index.py` | — | ZCode 索引单元测试（stdlib unittest） | 改测试 fixture / 增加回归用例 |
 | `tests/test_search_space_semantics.py` | — | Kilo/Codex 空格 AND / 无空格连续语义测试 | 改跨来源语义回归 |
+| `tests/test_codex_zst.py` | — | Codex `.jsonl.zst` 解压 / session id / list-search-view 回归 | 改压缩 rollout 兼容性 |
 | `pyproject.toml` | 12 | 包元数据 + 入口点 | 改版本、加依赖、改命令名 |
 
 ## 🧠 关键函数指引
@@ -193,7 +194,8 @@ transcripts cursor view proj/path/file     # 查看文件
 | `zcode.search_sessions` | `zcode.py` | 打开 ZCode DB、同步索引、降级 |
 | `kilocode._search_session_ids` | `kilocode.py` | Kilo CJK 候选、混合词校验、标题全词规则 |
 | `kilocode._filter_candidates_like` | `kilocode.py` | 候选会话内按正文 SQL LIKE 收窄 |
-| `codex.list_sessions` | `codex.py` | JSONL haystack 逐词 AND |
+| `codex.list_sessions` | `codex.py` | JSONL/`.jsonl.zst` 单次遍历 haystack 逐词 AND；续跑分段按 session_id 去重（显示最新段，命中取并集） |
+| `codex._zstd_lines` | `codex.py` | `.jsonl.zst` 流式解压：优先 `zstandard` 包，退回系统 `zstd -dc` |
 
 ## ZCode 索引结构（2026-11-19）
 
