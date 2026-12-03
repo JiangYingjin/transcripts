@@ -151,6 +151,49 @@ class CodexZstTest(unittest.TestCase):
         self.assertIn(SID_A, self.ids())
         self.assertIn(SID_B, self.ids())
 
+    def test_synthetic_user_messages_excluded(self):
+        sid = "01a10000-2222-7222-8222-222222222222"
+        path = os.path.join(self.root, "2026", "09", "11", f"{sid}.jsonl")
+        _write(path, [
+            {
+                "type": "session_meta",
+                "payload": {"session_id": sid, "timestamp": "2026-09-11T00:00:00Z"},
+            },
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{
+                        "type": "input_text",
+                        "text": "# AGENTS.md instructions\n\n<INSTRUCTIONS>\n合并 rules 的系统说明\n</INSTRUCTIONS>",
+                    }],
+                },
+            },
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": "真实请求：修 zstd"}],
+                },
+            },
+            {
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "assistant",
+                    "content": [{"type": "output_text", "text": "好的"}],
+                },
+            },
+        ])
+        # 注入文本不应产生检索命中；真实请求仍可检索。
+        self.assertEqual(self.ids("合并 rules"), {SID_A})
+        self.assertEqual(self.ids("真实请求"), {sid})
+        body = codex.format_session(sid)
+        self.assertNotIn("AGENTS.md instructions", body)
+        self.assertIn("真实请求：修 zstd", body)
+
 
 if __name__ == "__main__":
     unittest.main()

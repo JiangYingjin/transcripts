@@ -24,6 +24,27 @@ SESSION_SUFFIXES = (".jsonl.zst", ".jsonl")
 # zstandard 包不可用时的兜底二进制（PATH 之外再试常见绝对路径）
 ZSTD_FALLBACKS = ("/usr/bin/zstd", "/usr/local/bin/zstd", "/usr/local/miniforge3/bin/zstd")
 
+# Codex 每轮会把 AGENTS.md、环境信息等作为 user message 注入；检索/查看时排除，
+# 否则每条会话都会命中同一批系统文本，真实用户请求会被淹没。
+SYNTHETIC_USER_PREFIXES = (
+    "# AGENTS.md instructions",
+    "<INSTRUCTIONS>",
+    "<environment_context",
+    "<user_instructions",
+    "<recommended_plugins",
+    "<in-app-browser-context",
+)
+
+
+def _is_synthetic_user_text(text: str) -> bool:
+    head = text.lstrip()
+    return any(head.startswith(prefix) for prefix in SYNTHETIC_USER_PREFIXES)
+
+
+def _is_synthetic_record(record: dict, text: str) -> bool:
+    payload = record.get("payload") or {}
+    return payload.get("role") == "user" and _is_synthetic_user_text(text)
+
 
 def _strip_session_suffix(name: str) -> str:
     for suffix in SESSION_SUFFIXES:
@@ -138,7 +159,9 @@ def _scan(path: str, with_text: bool = False):
         elif rtype == "response_item" and (record.get("payload") or {}).get("type") == "message":
             msg_count += 1
         if with_text:
-            chunks.append(_record_text(record))
+            text = _record_text(record)
+            if not _is_synthetic_record(record, text):
+                chunks.append(text)
     if not sid:
         sid = _strip_session_suffix(os.path.basename(path))
     return sid, meta, msg_count, ("\n".join(chunks) if with_text else None)
@@ -246,7 +269,7 @@ def format_session(session_id: str) -> str:
             continue
         role = payload.get("role") or ""
         text = _record_text(record)
-        if not text:
+        if not text or _is_synthetic_record(record, text):
             continue
         label = "## User" if role == "user" else "## Assistant"
         lines.extend([label, "", text, ""])
