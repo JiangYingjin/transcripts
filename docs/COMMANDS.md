@@ -29,6 +29,28 @@ transcripts search 国际 职位 -n 30      # 选项可写在词后（也可写�
 位置参数会在解析后用空格合并成一个查询串，因此两种写法语义完全一致，按上面的规则分词。
 `cursor search` 例外：其参数直接交给 `rg`，多个词会合并为同一个 pattern（含空格）。
 
+### 宽容调用（别名 / 前缀 / ID 直呼）
+
+子命令与来源都支持别名、大小写不敏感和唯一前缀；会话 ID 可跳过 `view` 直接给：
+
+| 写法 | 等价于 |
+|---|---|
+| `transcripts zcode show <id>` / `cat` / `read` / `get` | `transcripts zcode view <id>` |
+| `transcripts zcode ls` / `l` | `transcripts zcode list` |
+| `transcripts zcode find 词` / `grep` | `transcripts zcode search 词` |
+| `transcripts zcode dump <id>` / `export` | `transcripts zcode save <id>` |
+| `transcripts zc ...` | `transcripts zcode ...` |
+| `transcripts kc ...` / `kilocode ...` | `transcripts kilo ...` |
+| `transcripts cx ...` | `transcripts codex ...` |
+| `transcripts find 词` | `transcripts search 词` |
+| `transcripts zcode <sess_id>` | `transcripts zcode view <sess_id>` |
+| `transcripts <sess_id>` / `<ses_id>` / `<uuid>` | 按 ID 形态自动选来源并 `view` |
+| `transcripts zcode` / `transcripts zc -n 5` | `transcripts zcode list [-n 5]` |
+
+- 唯一前缀可用：`ind` → `index`、`vi` → `view`；有歧义（如 `s` 同时匹配 `search`/`save`）会报错并列出候选。
+- 拼错时给出建议（`viwe` → 你是不是想用 `view`）；未知子命令不会执行任何动作。
+- 只有**唯一前缀**会自动解析；有歧义时不猜，避免把 `save` 之类的写操作误执行成别的动作。
+
 ### 各来源覆盖范围
 
 | 维度 | ZCode | Kilo/OpenCode | Codex |
@@ -347,3 +369,56 @@ transcripts search 上游 TTFT [-n 10]   # 裸多词等价写法
 - ZCode：走索引，默认排除当前会话；`-a` 包含辅助会话。
 - Kilo：CJK 走 `recall_bigram` 候选 + 精确校验；`-a` 包含 server DB。
 - Codex：遍历 JSONL。
+
+## `prompts`（跨来源最近用户 prompts）
+
+快速拉出最近一段时间内**用户真实发出的 prompts**，跨 ZCode / Kilo / Codex 合并后按时间倒序。适合「我最近问了什么 / 最近的关注点 / 给 LLM 提炼高频意图」这类回顾。
+
+```bash
+transcripts prompts [--source zcode,kilo,codex] [-n 50] [--days 7] [--since 7d]
+                    [--min-len N] [-a] [--here] [--with-assistant] [--full] [--json]
+```
+
+各源也支持等价子命令（`--source` 固定）：
+
+```bash
+transcripts zcode prompts -n 20
+transcripts kilo prompts --days 3
+transcripts codex prompts -n 20
+```
+
+| 参数 | 类型 | 默认 | 说明 |
+|------|------|------|------|
+| `--source` | str | `zcode,kilo,codex` | 来源，逗号分隔；支持 `zc`/`kc`/`cx` 别名 |
+| `-n`, `--limit` | int | `50` | 合并后最多返回条数 |
+| `--days` | int | `7` | 最近 N 天；`0` 表示不限 |
+| `--since` | str | — | `7d` 或 `YYYY-MM-DD`，优先于 `--days` |
+| `--min-len` | int | `0` | 过滤过短消息（如「继续」） |
+| `-a`, `--all` | flag | — | 包含子代理/侧聊/子会话 |
+| `--here` | flag | — | ZCode 仅当前工作区 |
+| `--with-assistant` | flag | — | 附同 turn 最后一条 assistant 回复的头尾摘要 |
+| `--full` | flag | — | 不截断 prompt 文本 |
+| `--json` | flag | — | 输出 JSON（便于交给 LLM 分析） |
+
+**过滤规则**：
+
+- ZCode：只取 `semantics.kind = 'user_prompt'`，排除 `system_reminder`、`todo_reminder`、`compact_summary`、model-only 消息、synthetic text part；默认排除 `subagent_child`/`selection_side_chat`/`workflow_child`（`-a` 放开）。
+- Kilo：`message.role = 'user'` + 非 synthetic/ignored text part；默认排除 `parent_id` 非空的子会话与标题含 `subagent` 的会话（`-a` 放开）。
+- Codex：`response_item.payload.type = 'message'` + `role = 'user'`；排除 AGENTS.md、`<environment_context>` 等系统注入文本（与 `search`/`view` 同一套规则）。
+
+**输出**：
+
+```
+2026-12-04 09:59:42  [zcode] .agents · 长时运行机制与跨会话能力  (sess_xxx)
+  关于长时运行机制，还有这个跨绘画能力，我想新增一个功能：在这个 transcripts 里面……
+```
+
+加 `--with-assistant` 时，每条 prompt 下方多一行 `↳` 摘要（assistant 回复头 100 + 尾 100 字符）：
+
+```
+  ↳ 已完成：新增顶层 transcripts prompts……
+```
+
+**性能**（本机实测）：ZCode/Kilo 直接走 SQLite，默认 7 天窗口合计约 0.3s；Codex 只扫 mtime 在窗口内的 rollout 文件，窗口内无文件时 <0.1s。`--days 0` 会扫描全部 Codex 历史（含 `.zst` 解压），可能数十秒。
+
+**JSON 字段**：`time`、`time_ts`、`source`、`session_id`、`session_title`、`project`、`text`、`assistant`。

@@ -255,6 +255,98 @@ def _session_path(session_id: str) -> str | None:
     return max(matches, key=lambda path: _metadata(path, index)["updated_ts"])
 
 
+def _record_ts(record: dict) -> float:
+    value = record.get("timestamp")
+    if not value:
+        return 0.0
+    try:
+        return datetime.fromisoformat(str(value)).timestamp()
+    except ValueError:
+        return 0.0
+
+
+def _assistant_tail(text: str, chars: int = 100) -> str:
+    text = text.strip()
+    if len(text) <= chars * 2:
+        return text
+    return text[:chars] + " …… " + text[-chars:]
+
+
+def recent_prompts(
+    since_ts: float | None = None,
+    *,
+    limit: int | None = None,
+    with_assistant: bool = False,
+) -> list[dict]:
+    """最近的用户 prompts（按 rollout 文件顺序聚合）。
+
+    Codex 会话按日期目录存储；先用文件 mtime 粗筛窗口，再按 record
+    timestamp 精筛，避免为窗口外的压缩文件做无谓解压。
+    """
+    index = _load_index()
+    out: list[dict] = []
+    for path in _iter_files():
+        try:
+            mtime = os.path.getmtime(path)
+        except OSError:
+            continue
+        if since_ts and mtime + 3600 < since_ts:
+            continue
+
+        sid = ""
+        meta: dict = {}
+        prompts: list[dict] = []
+        for record in _read_records(path):
+            rtype = record.get("type")
+            if rtype == "session_meta":
+                if not meta:
+                    meta = record.get("payload") or {}
+                    sid = meta.get("session_id") or meta.get("id") or ""
+                continue
+            if rtype != "response_item":
+                continue
+            payload = record.get("payload") or {}
+            if payload.get("type") != "message":
+                continue
+            role = payload.get("role") or ""
+            text = _record_text(record).strip()
+            if not text:
+                continue
+            if role == "user":
+                if _is_synthetic_record(record, text):
+                    continue
+                ts = _record_ts(record) or mtime
+                if since_ts and ts < since_ts:
+                    continue
+                prompts.append({"time_ts": ts, "text": text, "assistant": ""})
+            elif role == "assistant" and with_assistant and prompts:
+                prompts[-1]["assistant"] = _assistant_tail(text)
+
+        if not prompts:
+            continue
+        sid = sid or _strip_session_suffix(os.path.basename(path))
+        row = index.get(sid, {})
+        title = row.get("thread_name") or sid
+        project = os.path.basename((meta.get("cwd") or "").rstrip("/"))
+        if limit:
+            prompts = prompts[-limit:]
+        for prompt in prompts:
+            out.append(
+                {
+                    "time": datetime.fromtimestamp(prompt["time_ts"], tz=CHINA_TZ).strftime(TIME_FMT),
+                    "time_ts": prompt["time_ts"],
+                    "source": "codex",
+                    "session_id": sid,
+                    "session_title": title,
+                    "project": project,
+                    "text": prompt["text"],
+                    "assistant": prompt["assistant"],
+                }
+            )
+    out.sort(key=lambda item: item["time_ts"], reverse=True)
+    return out
+
+
 def format_session(session_id: str) -> str:
     path = _session_path(session_id)
     if not path:

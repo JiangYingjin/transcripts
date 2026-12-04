@@ -283,6 +283,165 @@ def get_session_meta(session_id: str) -> dict | None:
         conn.close()
 
 
+def _text_by_message(conn: sqlite3.Connection, ids: list[str]) -> dict[str, str]:
+    """批量取消息的正文（只保留真实 text part，按 part 顺序拼接）。"""
+    texts: dict[str, list[str]] = {}
+    for i in range(0, len(ids), 500):
+        chunk = ids[i : i + 500]
+        ph = ",".join("?" * len(chunk))
+        rows = conn.execute(
+            f"SELECT message_id, data FROM part WHERE message_id IN ({ph}) "
+            "AND json_extract(data,'$.type')='text' "
+            "AND coalesce(json_extract(data,'$.synthetic'),0)=0 "
+            "AND coalesce(json_extract(data,'$.ignored'),0)=0 "
+            "ORDER BY sequence, id",
+            chunk,
+        )
+        for mid, data in rows:
+            try:
+                text = (json.loads(data) or {}).get("text") or ""
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if text.strip():
+                texts.setdefault(mid, []).append(text.strip())
+    return {mid: "\n\n".join(parts) for mid, parts in texts.items()}
+
+
+def _assistant_tail(text: str, chars: int = 100) -> str:
+    text = text.strip()
+    if len(text) <= chars * 2:
+        return text
+    return text[:chars] + " …… " + text[-chars:]
+
+
+def _attach_assistant_tails(conn: sqlite3.Connection, rows: list[dict]) -> None:
+    """为每条 prompt 找同一 turn 内最后一条 assistant 回复的头尾摘要。"""
+    by_session: dict[str, list[dict]] = {}
+    for row in rows:
+        by_session.setdefault(row["session_id"], []).append(row)
+
+    for sid, items in by_session.items():
+        base_sql = (
+            "SELECT id, json_extract(data,'$.role') role, "
+            "json_extract(data,'$.semantics.kind') kind "
+            "FROM message WHERE session_id=? ORDER BY "
+        )
+        try:
+            msgs = conn.execute(base_sql + "sequence, time_created, id", (sid,)).fetchall()
+        except sqlite3.Error:
+            try:
+                msgs = conn.execute(base_sql + "time_created, id", (sid,)).fetchall()
+            except sqlite3.Error:
+                continue
+        pos = {m["id"]: i for i, m in enumerate(msgs)}
+        pending: dict[str, str] = {}
+        for item in items:
+            idx = pos.get(item["message_id"])
+            if idx is None:
+                continue
+            target = None
+            for j in range(idx + 1, len(msgs)):
+                role = (msgs[j]["role"] or "").lower()
+                kind = msgs[j]["kind"]
+                if role == "user" and kind in (None, "", "user_prompt"):
+                    break
+                if role == "assistant" and kind in (None, "", "assistant_response", "timeline_event"):
+                    target = msgs[j]["id"]
+            if target:
+                pending[target] = item["message_id"]
+
+        if not pending:
+            continue
+        texts = _text_by_message(conn, list(pending))
+        by_message = {item["message_id"]: item for item in items}
+        for asst_id, prompt_id in pending.items():
+            by_message[prompt_id]["assistant"] = _assistant_tail(texts.get(asst_id, ""))
+
+
+def recent_prompts(
+    since_ms: int | None = None,
+    *,
+    limit: int | None = None,
+    show_all: bool = False,
+    here: bool = False,
+    with_assistant: bool = False,
+) -> list[dict]:
+    """最近的用户 prompts（排除系统提醒、压缩摘要、子代理/侧聊等）。
+
+    返回按时间倒序；`limit` 为 SQL 候选上限（调用方通常放大后自行截断）。
+    """
+    conn = _connect(readonly=True)
+    if conn is None:
+        return []
+    try:
+        cols = _session_columns(conn)
+        where = [
+            "json_extract(m.data,'$.role')='user'",
+            (
+                "coalesce(json_extract(m.data,'$.semantics.kind'),'user_prompt')"
+                " IN ('','user_prompt')"
+            ),
+            "coalesce(json_extract(m.data,'$.visibility'),'') != 'model-only'",
+        ]
+        params: list = []
+        if since_ms:
+            where.append("m.time_created >= ?")
+            params.append(since_ms)
+        if "time_deleted" in cols:
+            where.append("s.time_deleted IS NULL")
+        allowed = _type_filter(show_all, None)
+        if allowed and "task_type" in cols:
+            where.append("coalesce(s.task_type,'interactive') IN (" + ",".join("?" * len(allowed)) + ")")
+            params.extend(allowed)
+        if here:
+            directory = os.environ.get("ZCODE_PROJECT_DIR")
+            workspace = os.environ.get("ZCODE_WORKSPACE_IDENTITY")
+            if directory:
+                where.append("s.directory = ?")
+                params.append(directory)
+            elif workspace and "workspace_id" in cols:
+                where.append("s.workspace_id = ?")
+                params.append(workspace)
+
+        sql = (
+            "SELECT m.id, m.session_id, m.time_created, s.title, s.slug, s.directory, s.project_id "
+            "FROM message m JOIN session s ON s.id=m.session_id "
+            "WHERE " + " AND ".join(where) + " ORDER BY m.time_created DESC"
+        )
+        if limit:
+            sql += " LIMIT ?"
+            params.append(limit)
+        rows = conn.execute(sql, params).fetchall()
+        if not rows:
+            return []
+
+        texts = _text_by_message(conn, [r["id"] for r in rows])
+        out: list[dict] = []
+        for row in rows:
+            text = texts.get(row["id"], "").strip()
+            if not text:
+                continue
+            ts = row["time_created"] or 0
+            out.append(
+                {
+                    "time": datetime.fromtimestamp(ts / 1000, tz=CHINA_TZ).strftime(TIME_FMT),
+                    "time_ts": ts / 1000,
+                    "source": "zcode",
+                    "session_id": row["session_id"],
+                    "session_title": (row["title"] or "").strip() or row["slug"] or row["session_id"],
+                    "project": _project(row["directory"], row["project_id"]),
+                    "text": text,
+                    "message_id": row["id"],
+                    "assistant": "",
+                }
+            )
+        if with_assistant:
+            _attach_assistant_tails(conn, out)
+        return out
+    finally:
+        conn.close()
+
+
 def _trunc(text: str, limit: int | None) -> str:
     if limit is None or len(text) <= limit:
         return text

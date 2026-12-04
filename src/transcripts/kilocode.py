@@ -255,6 +255,143 @@ def list_sessions(search_q: str | None = None, show_all: bool = False, fav_only:
     return all_sessions
 
 
+def _text_by_message(db, ids: list[str]) -> dict[str, str]:
+    """批量取消息正文（只保留真实 text part，按插入顺序拼接）。"""
+    texts: dict[str, list[str]] = {}
+    for i in range(0, len(ids), 500):
+        chunk = ids[i : i + 500]
+        ph = ",".join("?" * len(chunk))
+        rows = db.execute(
+            f"SELECT message_id, data FROM part WHERE message_id IN ({ph}) "
+            "AND json_extract(data,'$.type')='text' "
+            "AND coalesce(json_extract(data,'$.synthetic'),0)=0 "
+            "AND coalesce(json_extract(data,'$.ignored'),0)=0 ORDER BY rowid",
+            chunk,
+        )
+        for mid, data in rows:
+            try:
+                text = (json.loads(data) or {}).get("text") or ""
+            except (TypeError, json.JSONDecodeError):
+                continue
+            if text.strip():
+                texts.setdefault(mid, []).append(text.strip())
+    return {mid: "\n\n".join(parts) for mid, parts in texts.items()}
+
+
+def _assistant_tail(text: str, chars: int = 100) -> str:
+    text = text.strip()
+    if len(text) <= chars * 2:
+        return text
+    return text[:chars] + " …… " + text[-chars:]
+
+
+def _attach_assistant_tails(db, rows: list[dict]) -> None:
+    by_session: dict[str, list[dict]] = {}
+    for row in rows:
+        by_session.setdefault(row["session_id"], []).append(row)
+
+    for sid, items in by_session.items():
+        try:
+            msgs = db.execute(
+                "SELECT id, json_extract(data,'$.role') role FROM message "
+                "WHERE session_id=? ORDER BY time_created, id",
+                (sid,),
+            ).fetchall()
+        except sqlite3.OperationalError:
+            continue
+        pos = {m["id"]: i for i, m in enumerate(msgs)}
+        pending: dict[str, str] = {}
+        for item in items:
+            idx = pos.get(item["message_id"])
+            if idx is None:
+                continue
+            target = None
+            for j in range(idx + 1, len(msgs)):
+                role = (msgs[j]["role"] or "").lower()
+                if role == "user":
+                    break
+                if role == "assistant":
+                    target = msgs[j]["id"]
+            if target:
+                pending[target] = item["message_id"]
+
+        if not pending:
+            continue
+        texts = _text_by_message(db, list(pending))
+        by_message = {item["message_id"]: item for item in items}
+        for asst_id, prompt_id in pending.items():
+            by_message[prompt_id]["assistant"] = _assistant_tail(texts.get(asst_id, ""))
+
+
+def recent_prompts(
+    since_ms: int | None = None,
+    *,
+    limit: int | None = None,
+    show_all: bool = False,
+    with_assistant: bool = False,
+) -> list[dict]:
+    """最近的用户 prompts（默认排除子代理会话）。
+
+    返回按时间倒序；`limit` 为每个 DB 的候选上限。
+    """
+    out: list[dict] = []
+    for db_label, db in _each_db():
+        try:
+            cols = {row[1] for row in db.execute("PRAGMA table_info(session)")}
+            where = [
+                "json_extract(m.data,'$.role')='user'",
+                "coalesce(json_extract(m.data,'$.visibility'),'') != 'model-only'",
+            ]
+            params: list = []
+            if since_ms:
+                where.append("m.time_created >= ?")
+                params.append(since_ms)
+            if not show_all:
+                if "parent_id" in cols:
+                    where.append("s.parent_id IS NULL")
+                where.append("coalesce(s.title,'') NOT LIKE '%subagent%'")
+            sql = (
+                "SELECT m.id, m.session_id, m.time_created, s.title, s.slug, s.project_id "
+                "FROM message m JOIN session s ON s.id = m.session_id "
+                "WHERE " + " AND ".join(where) + " ORDER BY m.time_created DESC"
+            )
+            if limit:
+                sql += " LIMIT ?"
+                params.append(limit)
+            rows = db.execute(sql, params).fetchall()
+            if not rows:
+                continue
+
+            texts = _text_by_message(db, [r["id"] for r in rows])
+            db_rows: list[dict] = []
+            for row in rows:
+                text = texts.get(row["id"], "").strip()
+                if not text:
+                    continue
+                ts = row["time_created"] or 0
+                title = (row["title"] or "").strip() or row["slug"] or row["session_id"]
+                db_rows.append(
+                    {
+                        "time": datetime.fromtimestamp(ts / 1000, tz=CHINA_TZ).strftime(TIME_FMT),
+                        "time_ts": ts / 1000,
+                        "source": db_label,
+                        "session_id": row["session_id"],
+                        "session_title": title,
+                        "project": _project_name(row["project_id"], db_label),
+                        "text": text,
+                        "message_id": row["id"],
+                        "assistant": "",
+                    }
+                )
+            if with_assistant:
+                _attach_assistant_tails(db, db_rows)
+            out.extend(db_rows)
+        except sqlite3.OperationalError:
+            continue
+    out.sort(key=lambda item: item["time_ts"], reverse=True)
+    return out
+
+
 def format_session(session_id: str) -> str:
     lines = []
     for db_label, db in _each_db():

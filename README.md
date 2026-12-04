@@ -25,8 +25,17 @@ transcripts search "上游 TTFT"
 # 多词也可以直接跟写，等价于引号合并
 transcripts search 上游 TTFT
 
+# 最近用户 prompts（跨来源合并、按时间倒序；默认最近 7 天 50 条）
+transcripts prompts
+transcripts prompts --days 3 -n 20 --source zcode
+transcripts prompts --with-assistant --json
+
 # 查看 ZCode 会话（自动跳过 synthetic 系统注入文本）
 transcripts zcode view sess_xxx
+# 宽容写法：别名 / 唯一前缀 / ID 直呼
+transcripts zc show sess_xxx        # = transcripts zcode view sess_xxx
+transcripts sess_xxx                # 按 ID 形态自动选来源并 view
+transcripts zcode                   # = transcripts zcode list
 
 # 保存会话到 /var/lib/kilo/exports/
 transcripts zcode save sess_xxx
@@ -63,6 +72,7 @@ transcripts
 │   ├── search <pat>          # 按标题/正文搜索（空格分隔为 AND）
 │   ├── view <session_id>     # 查看会话（跳过 synthetic / 系统提醒）
 │   ├── save <session_id>     # 保存完整会话到磁盘
+│   ├── prompts               # 最近的用户 prompts
 │   └── index                 # 维护 transcripts_recall_* 派生索引
 ├── kilo                      # KiloCode / OpenCode SQLite 会话
 │   ├── list                  # 列出会话
@@ -70,17 +80,20 @@ transcripts
 │   ├── save <session_id>     # 保存到磁盘
 │   ├── favorite <session_id> # 收藏/取消收藏
 │   ├── favorites             # 列出收藏
+│   ├── prompts               # 最近的用户 prompts
 │   └── search <pat>          # 按内容搜索（CJK 走 recall_bigram）
 ├── codex                     # Codex JSONL 会话
 │   ├── list                  # 列出会话
 │   ├── view <session_id>     # 查看会话
 │   ├── save <session_id>     # 保存到磁盘
+│   ├── prompts               # 最近的用户 prompts
 │   └── search <pat>          # 按内容搜索
 ├── cursor                    # Cursor agent-transcripts（历史数据）
 │   ├── list
 │   ├── view <filekey>
 │   └── search <pat>
 └── search <pat>              # 跨 ZCode / Kilo / Codex 检索
+    prompts                   # 跨来源最近用户 prompts
 ```
 
 ## ZCode 检索索引
