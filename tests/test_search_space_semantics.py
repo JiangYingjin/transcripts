@@ -96,6 +96,8 @@ class CodexSpaceSemanticsTest(unittest.TestCase):
         self.old_index = codex.SESSION_INDEX
         codex.SESSION_ROOTS = (self.root,)
         codex.SESSION_INDEX = os.path.join(self.tmp.name, "session_index.jsonl")
+        self.old_codex_index = os.environ.get("TRANSCRIPTS_CODEX_INDEX")
+        os.environ["TRANSCRIPTS_CODEX_INDEX"] = os.path.join(self.tmp.name, "codex_index.sqlite")
         self._write(
             "a",
             "音频 与 设备 分开出现",
@@ -129,10 +131,14 @@ class CodexSpaceSemanticsTest(unittest.TestCase):
     def tearDown(self):
         codex.SESSION_ROOTS = self.old_roots
         codex.SESSION_INDEX = self.old_index
+        if self.old_codex_index is None:
+            os.environ.pop("TRANSCRIPTS_CODEX_INDEX", None)
+        else:
+            os.environ["TRANSCRIPTS_CODEX_INDEX"] = self.old_codex_index
         self.tmp.cleanup()
 
     def ids(self, query):
-        return {s["id"] for s in codex.list_sessions(search_q=query)}
+        return {s["id"] for s in codex.list_sessions(search_q=query, quiet=True)}
 
     def test_space_is_and_and_no_space_is_contiguous(self):
         self.assertEqual(self.ids("音频 设备"), {"a"})

@@ -74,6 +74,8 @@ class CodexZstTest(unittest.TestCase):
         self.old_index = codex.SESSION_INDEX
         codex.SESSION_ROOTS = (self.root, self.archived)
         codex.SESSION_INDEX = os.path.join(self.tmp.name, "session_index.jsonl")
+        self.old_codex_index = os.environ.get("TRANSCRIPTS_CODEX_INDEX")
+        os.environ["TRANSCRIPTS_CODEX_INDEX"] = os.path.join(self.tmp.name, "codex_index.sqlite")
         self.addCleanup(self._restore)
 
         raw = os.path.join(self.tmp.name, "a.jsonl")
@@ -95,12 +97,16 @@ class CodexZstTest(unittest.TestCase):
     def _restore(self):
         codex.SESSION_ROOTS = self.old_roots
         codex.SESSION_INDEX = self.old_index
+        if self.old_codex_index is None:
+            os.environ.pop("TRANSCRIPTS_CODEX_INDEX", None)
+        else:
+            os.environ["TRANSCRIPTS_CODEX_INDEX"] = self.old_codex_index
 
     def ids(self, query=None):
-        return {s["id"] for s in codex.list_sessions(search_q=query)}
+        return {s["id"] for s in codex.list_sessions(search_q=query, quiet=True)}
 
     def test_list_reads_zst_and_plain(self):
-        sessions = {s["id"]: s for s in codex.list_sessions()}
+        sessions = {s["id"]: s for s in codex.list_sessions(quiet=True)}
         self.assertEqual(set(sessions), {SID_A, SID_B, SID_C})
         self.assertEqual(sessions[SID_A]["msg_count"], 2)
         self.assertEqual(sessions[SID_B]["msg_count"], 2)
@@ -137,7 +143,7 @@ class CodexZstTest(unittest.TestCase):
         _write(new_raw, _records(sid, "新段内容", timestamp="2026-09-09T02:00:00Z"))
         _compress(new_raw, os.path.join(day, f"rollout-2026-09-09T02-00-00-{sid}_turn2.jsonl.zst"))
 
-        rows = [s for s in codex.list_sessions() if s["id"] == sid]
+        rows = [s for s in codex.list_sessions(quiet=True) if s["id"] == sid]
         self.assertEqual(len(rows), 1)
         self.assertIn("turn2", rows[0]["path"])
         self.assertEqual(self.ids("旧段内容"), {sid})

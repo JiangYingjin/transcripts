@@ -228,10 +228,16 @@ class CodexPromptsTest(unittest.TestCase):
         with open(self.path, "w", encoding="utf-8") as f:
             f.writelines(json.dumps(record) + "\n" for record in records)
         self.saved_roots = codex.SESSION_ROOTS
+        self.saved_index = os.environ.get("TRANSCRIPTS_CODEX_INDEX")
         codex.SESSION_ROOTS = (self.root,)
+        os.environ["TRANSCRIPTS_CODEX_INDEX"] = os.path.join(self.tmp.name, "codex_index.sqlite")
 
     def tearDown(self):
         codex.SESSION_ROOTS = self.saved_roots
+        if self.saved_index is None:
+            os.environ.pop("TRANSCRIPTS_CODEX_INDEX", None)
+        else:
+            os.environ["TRANSCRIPTS_CODEX_INDEX"] = self.saved_index
         self.tmp.cleanup()
 
     def test_filters_synthetic_and_attaches_assistant(self):

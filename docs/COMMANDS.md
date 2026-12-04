@@ -276,9 +276,24 @@ transcripts kilo search <pattern...> [-a]
 
 列出本机 Codex 会话，读取 `~/.codex/session_index.jsonl` 与 `~/.codex/sessions/`、`~/.codex/archived_sessions/`。
 
+**默认走正文索引**（`~/.local/share/transcripts/codex_index.sqlite`）：首次自动构建约 20s，之后约 0.1s；未变化文件按 `mtime_ns + size` 跳过，不再解压。
+
 ```bash
 transcripts codex list [-s PATTERN]
 ```
+
+## `codex index`
+
+维护 Codex 正文索引。只缓存 user/assistant message 正文（Codex rollout 的绝大部分是 reasoning/tool 输出，不入库），并记录每个文件的 `mtime_ns + size` 做增量。
+
+```bash
+transcripts codex index [--rebuild] [--json]
+```
+
+- 首次全量：本机 1105 个 rollout 约 21s，正文约 7.4MB，索引库约 42MB。
+- 增量：未变化文件直接跳过，约 0.03s。
+- 删除/归档 rollout 后，下次同步自动清理对应行。
+- 索引不可写时自动回退旧的全量扫描（慢但结果一致）。
 
 ## `codex view`
 
@@ -300,7 +315,9 @@ transcripts codex save <session_id>
 transcripts codex search <pattern...>
 ```
 
-**空格 = AND**，每个词独立匹配；**无空格 = 连续子串**（与 ZCode/Kilo 一致）。
+**空格 = AND**，每个词独立匹配；**无空格 = 连续子串**（与 ZCode/Kilo 一致）。走正文索引，不再逐文件解压；首次查询会自动建索引（约 20s），之后约 0.1s。
+
+> 索引只收录 user/assistant 的真实对话文本，不再把 `developer` 系统消息、`event_msg` 副本计入正文——旧版全 JSONL 搜索会因系统提示普遍含某些词（如 MCP）而命中几乎所有会话。
 
 ## `zcode list`
 
@@ -419,6 +436,6 @@ transcripts codex prompts -n 20
   ↳ 已完成：新增顶层 transcripts prompts……
 ```
 
-**性能**（本机实测）：ZCode/Kilo 直接走 SQLite，默认 7 天窗口合计约 0.3s；Codex 只扫 mtime 在窗口内的 rollout 文件，窗口内无文件时 <0.1s。`--days 0` 会扫描全部 Codex 历史（含 `.zst` 解压），可能数十秒。
+**性能**（本机实测）：ZCode/Kilo 直接走 SQLite，默认 7 天窗口合计约 0.3s；Codex 走正文索引，首次构建约 21s，之后 `<0.1s`（`--days 0` 也不再解压）。
 
 **JSON 字段**：`time`、`time_ts`、`source`、`session_id`、`session_title`、`project`、`text`、`assistant`。

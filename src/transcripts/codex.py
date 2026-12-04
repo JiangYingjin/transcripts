@@ -4,7 +4,9 @@ import io
 import json
 import os
 import shutil
+import sqlite3
 import subprocess
+import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
@@ -222,7 +224,42 @@ def _metadata(path: str, index: dict[str, dict], sid: str = "", meta: dict | Non
     return {"id": sid, "title": title, "path": path, "updated": updated_display, "updated_ts": updated_ts}
 
 
-def list_sessions(search_q: str | None = None) -> list[dict]:
+def _use_index(*, quiet: bool = False) -> bool:
+    """同步并复用 Codex 索引；索引不可用时返回 False（调用方回退慢扫描）。"""
+    try:
+        from . import codex_index
+    except ImportError:
+        return False
+    try:
+        first = not codex_index.is_ready()
+        if first and not quiet:
+            print(
+                "[transcripts] 首次构建 Codex 索引（约 20s），之后增量更新…",
+                file=sys.stderr,
+                flush=True,
+            )
+        stats = codex_index.sync()
+        if not quiet and not first and stats.get("written_files") and stats.get("seconds", 0) >= 1:
+            print(
+                f"[transcripts] codex 索引已更新：{stats['written_files']} 文件 / "
+                f"{stats['messages']} 条消息 / {stats['seconds']}s",
+                file=sys.stderr,
+                flush=True,
+            )
+        return True
+    except (OSError, sqlite3.Error):
+        return False
+
+
+def list_sessions(search_q: str | None = None, *, quiet: bool = False) -> list[dict]:
+    if _use_index(quiet=quiet):
+        try:
+            from . import codex_index
+
+            return codex_index.list_sessions(search_q)
+        except sqlite3.Error:
+            pass
+
     index = _load_index()
     terms = parse_terms(search_q) if search_q else []
     # 同一会话续跑会拆成多个 rollout 文件（同 session_id）；按 id 去重，
@@ -244,6 +281,16 @@ def list_sessions(search_q: str | None = None) -> list[dict]:
 
 
 def _session_path(session_id: str) -> str | None:
+    if _use_index(quiet=True):
+        try:
+            from . import codex_index
+
+            found = codex_index.session_path(session_id)
+            if found:
+                return found
+        except sqlite3.Error:
+            pass
+
     # 新 rollout 文件名含 session_id，先按文件名筛选，避免对全部文件解压
     candidates = [path for path in _iter_files() if session_id in os.path.basename(path)]
     matches = [path for path in candidates if _session_id(path) == session_id]
@@ -278,11 +325,19 @@ def recent_prompts(
     limit: int | None = None,
     with_assistant: bool = False,
 ) -> list[dict]:
-    """最近的用户 prompts（按 rollout 文件顺序聚合）。
+    """最近的用户 prompts（优先走索引，避免每次解压全部 rollout）。
 
-    Codex 会话按日期目录存储；先用文件 mtime 粗筛窗口，再按 record
+    索引不可用时回退到文件扫描：先用 mtime 粗筛窗口，再按 record
     timestamp 精筛，避免为窗口外的压缩文件做无谓解压。
     """
+    if _use_index(quiet=True):
+        try:
+            from . import codex_index
+
+            return codex_index.recent_prompts(since_ts, limit=limit, with_assistant=with_assistant)
+        except sqlite3.Error:
+            pass
+
     index = _load_index()
     out: list[dict] = []
     for path in _iter_files():
@@ -392,3 +447,10 @@ def save_session(session_id: str, output_dir: str = "/var/lib/kilo/exports") -> 
     with open(path, "w", encoding="utf-8") as f:
         f.write(body)
     return path
+
+
+def index_stats(rebuild: bool = False) -> dict:
+    """构建/更新 Codex 索引并返回统计信息。"""
+    from . import codex_index
+
+    return codex_index.sync(rebuild=rebuild)

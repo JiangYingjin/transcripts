@@ -4,6 +4,7 @@ import argparse
 import difflib
 import json
 import re
+import sqlite3
 import sys
 
 from . import codex, cursor, kilocode, prompts, zcode
@@ -255,6 +256,23 @@ def cmd_codex_search(args):
         return
     for s in sessions:
         print(f"{s['updated']}  [codex]  {s['title']}  ({s['id']})")
+
+
+def cmd_codex_index(args):
+    try:
+        stats = codex.index_stats(rebuild=args.rebuild)
+    except (OSError, sqlite3.Error) as e:
+        print(e, file=sys.stderr)
+        sys.exit(1)
+    if args.json:
+        print(json.dumps(stats, ensure_ascii=False, indent=2))
+        return
+    print(
+        f"ok rebuilt={stats['rebuilt']} scanned={stats['scanned_files']} "
+        f"written={stats['written_files']} removed={stats['removed_files']} "
+        f"messages={stats['indexed_messages']} bytes={stats['indexed_bytes']} "
+        f"seconds={stats['seconds']}"
+    )
 
 
 def cmd_kilo_favorites(args):
@@ -594,6 +612,11 @@ def build_parser() -> argparse.ArgumentParser:
 
     p = csub.add_parser("prompts", aliases=ALIASES["prompts"], help="最近的用户 prompts")
     _add_prompts_args(p, source="codex")
+
+    p = csub.add_parser("index", aliases=ALIASES["index"], help="维护 Codex 正文索引")
+    p.add_argument("--rebuild", action="store_true", help="全量重建")
+    p.add_argument("--json", action="store_true", help="输出 JSON")
+    p.set_defaults(func=cmd_codex_index)
 
     # zcode
     zp = sub.add_parser("zcode", aliases=SOURCE_ALIASES["zcode"], help="ZCode 会话操作")

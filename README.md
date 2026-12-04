@@ -43,6 +43,8 @@ transcripts zcode save sess_xxx
 # 列出最新 KiloCode / Codex 会话
 transcripts kilo list | head -5
 transcripts codex list | head -5
+# Codex 首次查询会自动建正文索引（约 20s），之后 list/search/prompts 约 0.1s
+transcripts codex index
 ```
 
 ## 检索语义
@@ -83,11 +85,12 @@ transcripts
 │   ├── prompts               # 最近的用户 prompts
 │   └── search <pat>          # 按内容搜索（CJK 走 recall_bigram）
 ├── codex                     # Codex JSONL 会话
-│   ├── list                  # 列出会话
+│   ├── list                  # 列出会话（走正文索引）
 │   ├── view <session_id>     # 查看会话
 │   ├── save <session_id>     # 保存到磁盘
 │   ├── prompts               # 最近的用户 prompts
-│   └── search <pat>          # 按内容搜索
+│   ├── search <pat>          # 按内容搜索
+│   └── index                 # 维护 Codex 正文索引（增量）
 ├── cursor                    # Cursor agent-transcripts（历史数据）
 │   ├── list
 │   ├── view <filekey>
@@ -103,6 +106,15 @@ transcripts
 - **去重**：fork / selection_side_chat 只索引 `session.time_created` 之后的新内容，继承前缀由父会话覆盖。
 - **增量**：按 part rowid 水位 + 最近 1500 行尾部重检；首次全量约 3–5s，之后约 30ms。
 - **降级**：索引不可写时自动回退为过滤 synthetic + fork 边界后的 LIKE。
+
+## Codex 检索索引
+
+- **位置**：`~/.local/share/transcripts/codex_index.sqlite`（`TRANSCRIPTS_CODEX_INDEX` 可覆盖）；删除后会自动重建。
+- **语料**：只缓存 user/assistant 的 message 正文——Codex rollout 的绝大部分是 reasoning/tool 输出，不入库；本机 1105 个 rollout（压缩包 1.32 GB）正文仅约 7.4 MB。
+- **搜索范围**：只搜真实对话，不把 `developer` 系统消息、`event_msg` 副本计入正文；旧版全 JSONL 搜索会因系统提示普遍含某些词（如 MCP）而命中几乎所有会话。
+- **增量**：按文件 `mtime_ns + size` 判断；未变化文件直接跳过，不再解压。
+- **效果**：`codex list` 19.3s → 0.12s，`codex search` 22.0s → 0.12s，`prompts --days 0` 23.2s → 0.11s。
+- **降级**：索引不可写或损坏时自动回退全量扫描，结果一致只是慢。
 
 ## 故障排除
 
