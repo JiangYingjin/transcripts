@@ -10,6 +10,7 @@ import sys
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from . import paths
 from .textutil import fold, parse_terms
 
 CHINA_TZ = ZoneInfo("Asia/Shanghai")
@@ -435,7 +436,8 @@ def get_session_meta(session_id: str) -> dict | None:
     return {"title": meta["title"], "created": created}
 
 
-def save_session(session_id: str, output_dir: str = "/var/lib/kilo/exports") -> str:
+def save_session(session_id: str, output_dir: str | None = None) -> str:
+    output_dir = output_dir or paths.export_dir()
     body = format_session(session_id)
     if body == "（会话不存在）":
         raise FileNotFoundError(f"会话不存在: {session_id}")

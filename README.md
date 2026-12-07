@@ -5,7 +5,9 @@
 ## 安装
 
 ```bash
-uv tool install --editable ~/proj/transcripts
+git clone https://github.com/JiangYingjin/transcripts
+cd transcripts
+uv tool install --editable .
 ```
 
 依赖：Python >=3.11，`pymysql`（仅收藏功能需要）。ZCode 正文检索索引使用标准库 `sqlite3`，无额外依赖。
@@ -37,7 +39,7 @@ transcripts zc show sess_xxx        # = transcripts zcode view sess_xxx
 transcripts sess_xxx                # 按 ID 形态自动选来源并 view
 transcripts zcode                   # = transcripts zcode list
 
-# 保存会话到 /var/lib/kilo/exports/
+# 保存会话到 ~/.local/share/transcripts/exports/（TRANSCRIPTS_EXPORT_DIR 可覆盖）
 transcripts zcode save sess_xxx
 
 # 列出最新 KiloCode / Codex 会话
@@ -63,7 +65,7 @@ transcripts codex index
 - **多个词可直接跟写**：`search a b c` 与 `search "a b c"` 等价（位置参数会用空格合并），选项可写在词前或词后。
 - 三来源（ZCode / Kilo / Codex）语义一致；数量差异来自语料范围。
 - ZCode 覆盖正文（非 synthetic）；Kilo 纯 Latin 查询目前只覆盖标题/元数据；Codex 覆盖全 JSONL。
-- 详细实测、边界与反例：`~/.cursor/docs/tools/transcripts-search-semantics.md`。
+- 详细实测、边界与反例见 `docs/COMMANDS.md`。
 
 ## 命令概览
 
@@ -121,7 +123,7 @@ transcripts
 | 症状 | 原因 | 解决 |
 |------|------|------|
 | `rg` 搜索无结果 | 未安装 ripgrep | `apt install ripgrep` |
-| MySQL 收藏不可用 | 未在 server 上运行 | 收藏功能仅限 server（需访问 `/var/run/mysqld/mysqld.sock`） |
+| MySQL 收藏不可用 | 未配置 MySQL 或缺少 pymysql | 设置 `TRANSCRIPTS_MYSQL_HOST/PORT/USER/PASSWORD/DATABASE`（或 `TRANSCRIPTS_MYSQL_SOCKET`）后重试；其余功能不依赖 MySQL |
 | ZCode 搜索首次较慢 | 索引尚未建立 | 首次搜索会自动构建；也可 `transcripts zcode index --rebuild` |
 | 无任何 ZCode 会话 | 未在本机使用过 ZCode | 检查 `~/.zcode/cli/db/db.sqlite` 是否存在 |
 
@@ -132,3 +134,18 @@ transcripts
 - **Codex 会话**：`~/.codex/session_index.jsonl`、`~/.codex/sessions/`、`~/.codex/archived_sessions/`
 - **Cursor agent-transcripts**：`~/.cursor/projects/*/agent-transcripts/`（历史数据）
 - **收藏**：MySQL `default.kilo_favorite` 表
+
+## 环境变量
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `TRANSCRIPTS_EXPORT_DIR` | `~/.local/share/transcripts/exports` | `save` 的导出目录 |
+| `TRANSCRIPTS_ZCODE_DB` | `~/.zcode/cli/db/db.sqlite` | ZCode 会话数据库 |
+| `TRANSCRIPTS_CODEX_INDEX` | `~/.local/share/transcripts/codex_index.sqlite` | Codex 正文索引 |
+| `TRANSCRIPTS_MYSQL_HOST` / `PORT` | 空 / `3306` | 设置后走 TCP；否则用 socket |
+| `TRANSCRIPTS_MYSQL_SOCKET` | `/var/run/mysqld/mysqld.sock` | 本地 MySQL socket |
+| `TRANSCRIPTS_MYSQL_USER` / `PASSWORD` / `DATABASE` | 当前用户 / 空 / `default` | 收藏功能用 |
+
+## License
+
+MIT。见 `LICENSE`。

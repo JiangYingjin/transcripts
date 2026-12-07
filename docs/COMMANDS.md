@@ -74,12 +74,12 @@ transcripts search 国际 职位 -n 30      # 选项可写在词后（也可写�
 | `上游TTFT` | 0 | 0 | 0 |
 
 数量差异来自语料范围，不是语义差异。详细机制、修复前后对比与反例见
-`~/.cursor/docs/tools/transcripts-search-semantics.md`。
+`docs/COMMANDS.md` 的「检索语义」一节。
 
 ### 测试
 
 ```bash
-cd ~/proj/transcripts
+cd transcripts
 PYTHONPATH=src python3 -m unittest discover -s tests -v
 ```
 
@@ -214,13 +214,13 @@ transcripts kilo view <session_id> [-d] [-o PATH]
 
 ## `kilo save`
 
-保存会话到 `/var/lib/kilo/exports/` 目录。
+保存会话到 `~/.local/share/transcripts/exports/` 目录。
 
 ```bash
 transcripts kilo save <session_id>
 ```
 
-输出：`/var/lib/kilo/exports/{session_id}.txt` 的完整路径。
+输出：`~/.local/share/transcripts/exports/{session_id}.txt` 的完整路径。
 
 ## `kilo favorite`
 
@@ -307,7 +307,7 @@ transcripts codex view <session_id> [-d] [-o PATH]
 transcripts codex save <session_id>
 ```
 
-保存到 `/var/lib/kilo/exports/`。
+保存到 `~/.local/share/transcripts/exports/`。
 
 ## `codex search`
 
@@ -360,7 +360,7 @@ transcripts zcode view <session_id> [-d] [-o PATH] [--full] [--include-synthetic
 
 ## `zcode save`
 
-保存完整会话（不含 synthetic）到 `/var/lib/kilo/exports/`，文件名 `zcode_<标题>_<YYYYMMDD>.md`。
+保存完整会话（不含 synthetic）到 `~/.local/share/transcripts/exports/`，文件名 `zcode_<标题>_<YYYYMMDD>.md`。
 
 ```bash
 transcripts zcode save <session_id> [-o OUTPUT_DIR]

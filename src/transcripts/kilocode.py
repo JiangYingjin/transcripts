@@ -6,6 +6,7 @@ import sqlite3
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
+from . import paths
 from .textutil import CJK, fold, like_escape, parse_terms, term_grams
 
 CHINA_TZ = ZoneInfo("Asia/Shanghai")
@@ -491,7 +492,8 @@ def _safe_title(title: str) -> str:
     return "".join(c if c.isalnum() or c in " _-." else "_" for c in title).strip()[:60]
 
 
-def save_session(session_id: str, output_dir: str = "/var/lib/kilo/exports") -> str:
+def save_session(session_id: str, output_dir: str | None = None) -> str:
+    output_dir = output_dir or paths.export_dir()
     body = format_session(session_id)
     if body == "（会话不存在）":
         raise FileNotFoundError(f"会话不存在: {session_id}")
@@ -511,23 +513,37 @@ FAVORITES_AVAILABLE = False
 _mysql_exec = None
 
 
+def _mysql_connect():
+    """收藏用的 MySQL 连接：全部通过环境变量配置，不依赖本机 Django 配置。"""
+    import pymysql
+    from pymysql.cursors import DictCursor
+
+    kwargs = {
+        "user": os.environ.get("TRANSCRIPTS_MYSQL_USER") or os.environ.get("USER") or "root",
+        "password": os.environ.get("TRANSCRIPTS_MYSQL_PASSWORD", ""),
+        "database": os.environ.get("TRANSCRIPTS_MYSQL_DATABASE", "default"),
+        "cursorclass": DictCursor,
+    }
+    host = os.environ.get("TRANSCRIPTS_MYSQL_HOST")
+    if host:
+        kwargs["host"] = host
+        kwargs["port"] = int(os.environ.get("TRANSCRIPTS_MYSQL_PORT", "3306"))
+    else:
+        kwargs["unix_socket"] = os.environ.get(
+            "TRANSCRIPTS_MYSQL_SOCKET", "/var/run/mysqld/mysqld.sock"
+        )
+    return pymysql.connect(**kwargs)
+
+
 def _init_mysql():
     global _mysql_exec, FAVORITES_AVAILABLE
     if FAVORITES_AVAILABLE or _mysql_exec is not None:
         return
     try:
-        import sys
-        sys.path.insert(0, os.path.expanduser("/www/django"))
-        import pymysql
-        from env import DB_PASSWD, DB_USER
-        from pymysql.cursors import DictCursor
+        import pymysql  # noqa: F401
 
         def mysql_exec(sql, args=()):
-            conn = pymysql.connect(
-                unix_socket="/var/run/mysqld/mysqld.sock",
-                user=DB_USER, passwd=DB_PASSWD,
-                database="default", cursorclass=DictCursor,
-            )
+            conn = _mysql_connect()
             try:
                 with conn.cursor() as cur:
                     cur.execute(sql, args)

@@ -2,11 +2,27 @@
 name = "transcripts"
 version = "0.2.0"
 description = "CLI 工具：查询、检索与导出 ZCode / KiloCode / OpenCode / Codex / Cursor 会话记录"
+readme = "README.md"
+license = { text = "MIT" }
 requires-python = ">=3.11"
 dependencies = ["pymysql>=1.0", "zstandard>=0.22"]
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Environment :: Console",
+    "Topic :: Utilities",
+]
 
 [project.scripts]
 transcripts = "transcripts.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]

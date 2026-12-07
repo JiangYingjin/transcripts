@@ -569,7 +569,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-o", "--output", help="下载保存路径")
     p.set_defaults(func=cmd_kilo_view)
 
-    p = ksub.add_parser("save", aliases=ALIASES["save"], help="保存会话到 /var/lib/kilo/exports/")
+    p = ksub.add_parser("save", aliases=ALIASES["save"], help="保存会话到默认导出目录（可用 TRANSCRIPTS_EXPORT_DIR 覆盖）")
     p.add_argument("session_id")
     p.set_defaults(func=cmd_kilo_save)
 
@@ -657,9 +657,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--include-synthetic", action="store_true", help="显示系统注入文本（调试用）")
     p.set_defaults(func=cmd_zcode_view)
 
-    p = zsub.add_parser("save", aliases=ALIASES["save"], help="保存 ZCode 会话到 /var/lib/kilo/exports/")
+    p = zsub.add_parser("save", aliases=ALIASES["save"], help="保存 ZCode 会话到默认导出目录（可用 TRANSCRIPTS_EXPORT_DIR 覆盖）")
     p.add_argument("session_id")
-    p.add_argument("-o", "--output-dir", default=zcode.DEFAULT_EXPORT_DIR)
+    p.add_argument("-o", "--output-dir", default=None)
     p.set_defaults(func=cmd_zcode_save)
 
     p = zsub.add_parser("index", aliases=ALIASES["index"], help="维护 ZCode 正文检索索引")

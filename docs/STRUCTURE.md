@@ -53,7 +53,7 @@ cmd_cursor_search → rg_matching_filekeys
 | `_message_count` | 70 | `(db, session_id: str) -> int` | 统计消息数 | 被 `list_sessions` 调用 |
 | `list_sessions` | 80 | `(search_q=None, show_all=False, fav_only=False) -> list[dict]` | 聚合多 DB 会话列表 | 被 `cmd_kilo_list`、`cmd_kilo_search` 调用 |
 | `format_session` | 126 | `(session_id: str) -> str` | 格式化完整会话为可读文本 | 被 `cmd_kilo_view`、`save_session` 调用 |
-| `save_session` | 205 | `(session_id: str, output_dir="/var/lib/kilo/exports") -> str` | 保存到磁盘 | 被 `cmd_kilo_save` 调用 |
+| `save_session` | 205 | `(session_id: str, output_dir="~/.local/share/transcripts/exports") -> str` | 保存到磁盘 | 被 `cmd_kilo_save` 调用 |
 | `_init_mysql` | 220 | `() -> None` | 初始化 MySQL 连接（惰性） | 被 `get_favorited_ids`、`toggle_favorite`、`list_favorites` 调用 |
 | `get_favorited_ids` | 253 | `() -> set[str]` | 查收藏列表 | 被 `list_sessions`（fav_only）、`cmd_kilo_list` 调用 |
 | `toggle_favorite` | 264 | `(session_id: str, title: str = "") -> bool` | 收藏/取消收藏 | 被 `cmd_kilo_favorite` 调用 |
@@ -96,9 +96,8 @@ cmd_kilo_search → list_sessions
 | `transcripts_recall_bigram` | CJK 双字倒排（写在 ZCode DB） | `zcode_index.py` |
 | `transcripts_recall_text` | 可检索正文缓存（写在 ZCode DB） | `zcode_index.py` |
 | `transcripts_recall_meta` | 水位/版本/重建状态 | `zcode_index.py` |
-| MySQL `default.kilo_favorite` | 收藏表 | `kilocode.py:234-235`（DSN 硬编码） |
-| `/var/lib/kilo/exports/` | 保存会话文件 | `kilocode.py:205` |
-| `/www/django/env.py` | MySQL 凭证来源 | `kilocode.py:227` |
+| MySQL `default.kilo_favorite` | 收藏表 | `kilocode.py` `_mysql_connect`（`TRANSCRIPTS_MYSQL_*` 配置） |
+| `~/.local/share/transcripts/exports/` | 保存会话文件 | `paths.export_dir()` |
 
 ## 📦 依赖
 
@@ -138,7 +137,7 @@ transcripts kilo list -s "transcripts"     # 按关键词搜索
 # KiloCode 查看/保存
 transcripts kilo view ses_xxx | head -20
 transcripts kilo view ses_xxx -d           # 下载为 .txt
-transcripts kilo save ses_xxx              # 保存到 /var/lib/kilo/exports/
+transcripts kilo save ses_xxx              # 保存到 ~/.local/share/transcripts/exports/
 transcripts kilo search "Django" -a        # 跨 DB 搜索
 
 # KiloCode 收藏
@@ -182,7 +181,7 @@ transcripts cursor view proj/path/file     # 查看文件
 - **无空格 = 连续子串**：`音频设备` ≠ `音频 设备`。
 - 只按空白分词；逗号/顿号/斜杠不分词；全角空格归一化；ASCII 大小写不敏感。
 - ZCode 走 part 索引；Kilo CJK/混合词走 `recall_bigram` + 正文 LIKE，纯 Latin 仅 metadata；Codex 全 JSONL。
-- 详细实测/反例：`~/.cursor/docs/tools/transcripts-search-semantics.md`。
+- 详细实测/反例：`docs/COMMANDS.md` 的「检索语义」一节。
 
 ## 检索关键函数
 

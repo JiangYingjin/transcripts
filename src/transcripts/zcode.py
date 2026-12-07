@@ -9,12 +9,11 @@ import sys
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import zcode_index
+from . import paths, zcode_index
 
 CHINA_TZ = ZoneInfo("Asia/Shanghai")
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
 DEFAULT_DB_PATH = os.path.expanduser("~/.zcode/cli/db/db.sqlite")
-DEFAULT_EXPORT_DIR = "/var/lib/kilo/exports"
 VISIBLE_TYPES = ("interactive", "fork")
 AUX_TYPES = ("selection_side_chat", "subagent_child", "workflow_child", "nested_workflow_child")
 
@@ -593,7 +592,8 @@ def _safe_title(title: str) -> str:
     return "".join(c if c.isalnum() or c in " _-." else "_" for c in title).strip()[:60]
 
 
-def save_session(session_id: str, output_dir: str = DEFAULT_EXPORT_DIR) -> str:
+def save_session(session_id: str, output_dir: str | None = None) -> str:
+    output_dir = output_dir or paths.export_dir()
     body = format_session(session_id, full=True)
     if body in ("会话不存在", "（会话不存在）", "（数据库不存在）"):
         raise FileNotFoundError(f"会话不存在: {session_id}")

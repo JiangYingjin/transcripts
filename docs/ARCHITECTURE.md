@@ -26,7 +26,7 @@ transcripts/
 │                   #   - 多 DB 聚合读取（本机 + server）
 │                   #   - CJK 检索走 recall_bigram + 精确校验
 │                   #   - 会话格式化（text/tool/reasoning/patch 五种 part type）
-│                   #   - 保存到 /var/lib/kilo/exports/
+│                   #   - 保存到 ~/.local/share/transcripts/exports/
 │                   #   - MySQL 收藏功能（惰性初始化）
 ├── zcode.py       # 数据源 C：ZCode SQLite DB
 │                   #   - 会话列表/格式化/导出
@@ -189,4 +189,4 @@ transcripts zcode search "关键词"
 | Codex | haystack 子串 | haystack 子串 | haystack 子串 | 全 JSONL |
 
 测试：`tests/test_zcode_index.py`、`tests/test_search_space_semantics.py`（共 11 例）。
-详见 `~/.cursor/docs/tools/transcripts-search-semantics.md`。
+详见 `docs/COMMANDS.md` 的「检索语义」一节。
