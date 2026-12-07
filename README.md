@@ -1,5 +1,7 @@
 # transcripts
 
+![CI](https://github.com/JiangYingjin/transcripts/actions/workflows/ci.yml/badge.svg)
+
 查询与导出 **ZCode** / **KiloCode** / **OpenCode** / **Codex** / **Cursor agent-transcripts** 会话记录的 CLI 工具。
 
 ## 安装
