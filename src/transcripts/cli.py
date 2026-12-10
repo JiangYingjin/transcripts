@@ -15,6 +15,7 @@ ALIASES = {
     "search": ("find", "grep"),
     "view": ("show", "cat", "read", "get"),
     "tail": ("t",),
+    "info": ("i",),
     "save": ("export", "dump"),
     "favorite": ("fav",),
     "favorites": ("favs", "stars"),
@@ -230,6 +231,14 @@ def cmd_kilo_tail(args):
     print(body)
 
 
+def cmd_kilo_info(args):
+    body = kilocode.format_info(args.session_id, max_turns=args.max_turns)
+    if body == "（会话不存在）":
+        print(body, file=sys.stderr)
+        sys.exit(1)
+    print(body)
+
+
 def cmd_kilo_save(args):
     try:
         path = kilocode.save_session(args.session_id)
@@ -407,9 +416,9 @@ def _add_view_projection_args(p) -> None:
     )
     p.add_argument(
         "--tools",
-        choices=["off", "summary", "short", "full"],
+        choices=["off", "errors", "summary", "short", "full"],
         default=None,
-        help="工具块投影：off 省略 / summary 一行摘要 / short 默认截断 / full 全文",
+        help="工具块投影：off 省略 / errors 只看失败 / summary 一行摘要 / short 默认截断 / full 全文",
     )
     p.add_argument(
         "--reasoning",
@@ -439,9 +448,9 @@ def _add_tail_args(p) -> None:
     )
     p.add_argument(
         "--tools",
-        choices=["off", "summary", "short", "full"],
+        choices=["off", "errors", "summary", "short", "full"],
         default="off",
-        help="工具块投影（默认 off）",
+        help="工具块投影（默认 off；errors 只看失败调用）",
     )
     p.add_argument(
         "--reasoning",
@@ -507,6 +516,14 @@ def cmd_zcode_tail(args):
         max_chars=args.max_chars,
         first_prompt_preview=True,
     )
+    if body in ("（会话不存在）", "（数据库不存在）"):
+        print(body, file=sys.stderr)
+        sys.exit(1)
+    print(body)
+
+
+def cmd_zcode_info(args):
+    body = zcode.format_info(args.session_id, max_turns=args.max_turns)
     if body in ("（会话不存在）", "（数据库不存在）"):
         print(body, file=sys.stderr)
         sys.exit(1)
@@ -700,6 +717,11 @@ def build_parser() -> argparse.ArgumentParser:
     _add_tail_args(p)
     p.set_defaults(func=cmd_kilo_tail)
 
+    p = ksub.add_parser("info", aliases=ALIASES["info"], help="会话概览：轮次目录、规模统计与最后回复")
+    p.add_argument("session_id")
+    p.add_argument("-n", "--max-turns", type=int, default=20, help="最多列出的轮次数（默认 20）")
+    p.set_defaults(func=cmd_kilo_info)
+
     p = ksub.add_parser("save", aliases=ALIASES["save"], help="保存会话到默认导出目录（可用 TRANSCRIPTS_EXPORT_DIR 覆盖）")
     p.add_argument("session_id")
     p.set_defaults(func=cmd_kilo_save)
@@ -792,6 +814,11 @@ def build_parser() -> argparse.ArgumentParser:
     p = zsub.add_parser("tail", aliases=ALIASES["tail"], help="查看会话最后 N 轮对话正文（工具/推理默认省略）")
     _add_tail_args(p)
     p.set_defaults(func=cmd_zcode_tail)
+
+    p = zsub.add_parser("info", aliases=ALIASES["info"], help="会话概览：轮次目录、规模统计与最后回复")
+    p.add_argument("session_id")
+    p.add_argument("-n", "--max-turns", type=int, default=20, help="最多列出的轮次数（默认 20）")
+    p.set_defaults(func=cmd_zcode_info)
 
     p = zsub.add_parser("save", aliases=ALIASES["save"], help="保存 ZCode 会话到默认导出目录（可用 TRANSCRIPTS_EXPORT_DIR 覆盖）")
     p.add_argument("session_id")

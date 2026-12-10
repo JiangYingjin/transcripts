@@ -16,6 +16,7 @@ from .projection import (
     RenderOpts,
     Turn,
     fmt_kb,
+    render_patch,
     render_tool,
     select_turns,
     shrink_to_budget,
@@ -480,10 +481,7 @@ def _render_part(part: Part, opts: RenderOpts, *, include_synthetic: bool) -> st
     if ptype == "tool":
         return render_tool(p, opts, strip_agent=True)
     if ptype == "patch":
-        text = p.get("text") or p.get("patch") or ""
-        if text.strip():
-            return f"[编辑差异]\n{text}"
-        return ""
+        return render_patch(p, opts)
     if ptype == "timeline":
         ttype = p.get("timelineType")
         if ttype == "model_change":
@@ -689,6 +687,82 @@ def format_session(
 
 def _safe_title(title: str) -> str:
     return "".join(c if c.isalnum() or c in " _-." else "_" for c in title).strip()[:60]
+
+
+def format_info(session_id: str, *, max_turns: int = 20) -> str:
+    """会话概览：规模统计 + 每轮 user prompt 首行 + 最后一条回复的末尾。"""
+    conn = _connect(readonly=True)
+    if conn is None:
+        return "（数据库不存在）"
+    try:
+        srow = conn.execute("SELECT * FROM session WHERE id=?", (session_id,)).fetchone()
+        if not srow:
+            return "（会话不存在）"
+        title = (srow["title"] or "").strip() or srow["slug"] or session_id
+        directory = srow["directory"] or ""
+        created = datetime.fromtimestamp((srow["time_created"] or 0) / 1000, tz=CHINA_TZ)
+        updated = datetime.fromtimestamp((srow["time_updated"] or 0) / 1000, tz=CHINA_TZ)
+        task_type = srow["task_type"] if "task_type" in srow.keys() else "interactive"  # noqa: SIM118
+
+        turns = _collect_turns(conn, session_id)
+        prompts = [t for t in turns if t.is_prompt]
+        tool_calls = tool_errors = 0
+        text_chars = 0
+        for turn in turns:
+            for msg in turn.messages:
+                for part in msg.parts:
+                    if part.kind == "tool":
+                        tool_calls += 1
+                        if (part.pdata.get("state") or {}).get("error"):
+                            tool_errors += 1
+                    elif part.kind == "text" and not part.pdata.get("synthetic"):
+                        text_chars += len(part.pdata.get("text") or "")
+
+        lines = [f"# {title}"]
+        meta = [f"项目：{_project(directory, srow['project_id'])}", f"类型：{task_type or 'interactive'}", "来源：zcode"]
+        if directory:
+            meta.insert(1, f"工作区：{directory}")
+        lines.append(" ｜ ".join(meta))
+        lines.append(f"创建：{created.strftime(TIME_FMT)} ｜ 更新：{updated.strftime(TIME_FMT)}")
+        msg_count = sum(len(t.messages) for t in turns)
+        scale = f"规模：{len(prompts)} 轮 ｜ 消息 {msg_count} 条 ｜ 正文 {fmt_kb(text_chars)}"
+        if tool_calls:
+            scale += f" ｜ 工具 {tool_calls} 次"
+            if tool_errors:
+                scale += f"（失败 {tool_errors}）"
+        lines.append(scale)
+        lines.append("")
+
+        lines.append("## 轮次")
+        for turn in prompts[:max_turns]:
+            lines.append(f"{turn.index}. {_first_prompt_text([turn], 80)}")
+        if len(prompts) > max_turns:
+            lines.append(f"…（共 {len(prompts)} 轮，仅列前 {max_turns} 条）")
+        lines.append("")
+
+        last_reply = ""
+        for turn in reversed(turns):
+            for msg in reversed(turn.messages):
+                if msg.role != "assistant":
+                    continue
+                for part in reversed(msg.parts):
+                    if part.kind == "text" and not part.pdata.get("synthetic"):
+                        text = (part.pdata.get("text") or "").strip()
+                        if text:
+                            last_reply = text
+                            break
+                if last_reply:
+                    break
+            if last_reply:
+                break
+        if last_reply:
+            if len(last_reply) > 300:
+                last_reply = "…" + last_reply[-300:]
+            lines.append("## 最后回复")
+            lines.append(last_reply)
+        return "\n".join(lines)
+    finally:
+        conn.close()
 
 
 def save_session(session_id: str, output_dir: str | None = None) -> str:

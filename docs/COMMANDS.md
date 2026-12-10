@@ -190,7 +190,7 @@ transcripts kilo view <session_id> [-d] [-o PATH] [--last [N]] [--turn N] [--tur
 | `--last [N]` | int | — | 只保留最近 N 轮（不带值 = 1） |
 | `--turn N` | int | — | 只保留第 N 轮（1-based） |
 | `--turns A-B` | str | — | 轮次区间，如 `2-4` 或 `3` |
-| `--tools` | `off`/`summary`/`short`/`full` | `short` | 工具块投影 |
+| `--tools` | `off`/`errors`/`summary`/`short`/`full` | `short` | 工具块投影（errors 只看失败调用） |
 | `--reasoning` | `off`/`short`/`full` | `short` | 推理投影 |
 | `--brief` | flag | — | 速读预设 = `--tools summary --reasoning off` |
 | `--max-chars N` | int | — | 正文总预算，超出按「工具输出→推理→工具输入→旧轮次」降级 |
@@ -228,6 +228,14 @@ transcripts kilo view <session_id> [-d] [-o PATH] [--last [N]] [--turn N] [--tur
 
 ```bash
 transcripts kilo tail <session_id> [-n N] [--tools MODE] [--reasoning MODE] [--max-chars N]
+```
+
+## `kilo info`
+
+会话概览，参数与输出结构同 `zcode info`（规模 + 轮次目录 + 最后回复）。
+
+```bash
+transcripts kilo info <session_id> [-n N]
 ```
 
 ## `kilo save`
@@ -388,7 +396,7 @@ transcripts zcode view <session_id> [-d] [-o PATH] [--full] [--include-synthetic
 | `--last [N]` | int | — | 只保留最近 N 轮（不带值 = 1） |
 | `--turn N` | int | — | 只保留第 N 轮（1-based） |
 | `--turns A-B` | str | — | 轮次区间，如 `2-4` 或 `3` |
-| `--tools` | `off`/`summary`/`short`/`full` | `short` | 工具块：省略 / 一行摘要 / 默认截断 / 全文 |
+| `--tools` | `off`/`errors`/`summary`/`short`/`full` | `short` | 工具块：省略 / 只看失败 / 一行摘要 / 默认截断 / 全文 |
 | `--reasoning` | `off`/`short`/`full` | `short` | 推理：省略 / 500 字 / 全文 |
 | `--brief` | flag | — | 速读预设 = `--tools summary --reasoning off` |
 | `--max-chars N` | int | — | 正文总预算，超出按「工具输出→推理→工具输入→旧轮次」降级 |
@@ -414,13 +422,44 @@ transcripts zcode tail <session_id> [-n N] [--tools MODE] [--reasoning MODE] [--
 |------|------|------|------|
 | `session_id` | str | **必填** | ZCode 会话 ID |
 | `-n`, `--last` | int | 全部轮次 | 只保留最后 N 轮 |
-| `--tools` | `off`/`summary`/`short`/`full` | `off` | 需要执行轨迹时用 `summary` |
+| `--tools` | `off`/`errors`/`summary`/`short`/`full` | `off` | 需要执行轨迹时用 `summary`；排错用 `errors` |
 | `--reasoning` | `off`/`short`/`full` | `off` | 需要推理过程时打开 |
 | `--max-chars N` | int | — | 正文总预算 |
 
 默认给全部轮次的依据：最近 40 个会话实测，全量正文（工具/推理 off）P50 6.1 KB、P90 28.0 KB、最大 45.3 KB，超 20 KB 仅占 12%；单轮正文 P50 1.9 KB。砍掉工具与推理后，整段对话本身很小，无需按轮数保守截取。
 
 用 `-n N` 收窄到末尾 N 轮时，输出在投影统计行后额外给一行 **`首轮请求：…`**（第一条真实 user prompt 的前 120 字）：实测长会话的最后 2 轮经常是「还是不行」「继续」这类碎片反馈，只看末尾无法判断任务全貌。若首轮本身就在选中的 N 轮内（短会话），该行自动省略，不重复。`tail` 支持别名 `t`，也支持 `transcripts zc t <id>`。
+
+## `zcode info`
+
+会话概览：规模统计 + 每轮 user prompt 首行 + 最后一条回复的末尾 300 字。用于「拿到一个会话 ID，先判断要不要读、读哪段」。
+
+```bash
+transcripts zcode info <session_id> [-n N]
+```
+
+| 参数 | 类型 | 默认 | 说明 |
+|------|------|------|------|
+| `session_id` | str | **必填** | ZCode 会话 ID |
+| `-n`, `--max-turns` | int | `20` | 最多列出的轮次数 |
+
+输出示例（1.6 KB 即可看清 11 轮会话的全貌）：
+
+```
+# 导出360浏览器历史记录
+项目：.agents ｜ 类型：interactive ｜ 来源：zcode
+创建：2026-12-10 16:33:07 ｜ 更新：2026-12-10 18:53:04
+规模：11 轮 ｜ 消息 306 条 ｜ 正文 15.2 KB ｜ 工具 294 次（失败 7）
+
+## 轮次
+1. 你能看到和导出我的 360 浏览器的这个历史记录吗？
+2. 导出一次的话，资源占用多少？
+...
+11. 不行，不行，这个还是发生了焦点切换。
+
+## 最后回复
+数据完全一致（3 条差异是滑出一年的旧记录）。更新文档并提交。
+```
 
 ## `zcode save`
 

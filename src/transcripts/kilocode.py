@@ -13,6 +13,7 @@ from .projection import (
     RenderOpts,
     Turn,
     fmt_kb,
+    render_patch,
     render_tool_summary,
     select_turns,
     shrink_to_budget,
@@ -481,9 +482,7 @@ def _render_part(part: Part, opts: RenderOpts) -> str:
             return f"[推理] {trunc(rtext, opts.reasoning_limit)}"
         return ""
     if ptype == "patch":
-        patch_text = p.get("text", "") or p.get("patch", "") or ""
-        if patch_text:
-            return f"[编辑差异]\n{patch_text}"
+        return render_patch(p, opts)
     return ""
 
 
@@ -613,6 +612,77 @@ def format_session(
     if not lines:
         return "（会话不存在）"
     return "\n".join(lines)
+
+
+def format_info(session_id: str, *, max_turns: int = 20) -> str:
+    """会话概览：规模统计 + 每轮 user prompt 首行 + 最后一条回复的末尾。"""
+    for db_label, db in _each_db():
+        try:
+            srow = db.execute(
+                "SELECT title, slug, project_id, time_created FROM session WHERE id=?",
+                (session_id,),
+            ).fetchone()
+        except sqlite3.OperationalError:
+            continue
+        if not srow:
+            continue
+        title = _session_title(srow)
+        project = _project_name(srow["project_id"], db_label)
+        created = datetime.fromtimestamp(srow["time_created"] / 1000, tz=CHINA_TZ).strftime(TIME_FMT)
+        turns = _collect_turns(db, session_id)
+        prompts = [t for t in turns if t.is_prompt]
+        tool_calls = tool_errors = 0
+        text_chars = 0
+        for turn in turns:
+            for msg in turn.messages:
+                for part in msg.parts:
+                    if part.kind == "tool":
+                        tool_calls += 1
+                        if (part.pdata.get("state") or {}).get("error"):
+                            tool_errors += 1
+                    elif part.kind == "text":
+                        text_chars += len(part.pdata.get("text") or "")
+
+        lines = [f"# {title}", f"项目：{project} ｜ 来源：{db_label}", f"创建：{created}"]
+        scale = (
+            f"规模：{len(prompts)} 轮 ｜ 消息 {sum(len(t.messages) for t in turns)} 条"
+            f" ｜ 正文 {fmt_kb(text_chars)}"
+        )
+        if tool_calls:
+            scale += f" ｜ 工具 {tool_calls} 次"
+            if tool_errors:
+                scale += f"（失败 {tool_errors}）"
+        lines.extend([scale, ""])
+
+        lines.append("## 轮次")
+        for turn in prompts[:max_turns]:
+            lines.append(f"{turn.index}. {_first_prompt_text([turn], 80)}")
+        if len(prompts) > max_turns:
+            lines.append(f"…（共 {len(prompts)} 轮，仅列前 {max_turns} 条）")
+        lines.append("")
+
+        last_reply = ""
+        for turn in reversed(turns):
+            for msg in reversed(turn.messages):
+                if msg.role != "assistant":
+                    continue
+                for part in reversed(msg.parts):
+                    if part.kind == "text":
+                        text = (part.pdata.get("text") or "").strip()
+                        if text:
+                            last_reply = text
+                            break
+                if last_reply:
+                    break
+            if last_reply:
+                break
+        if last_reply:
+            if len(last_reply) > 300:
+                last_reply = "…" + last_reply[-300:]
+            lines.append("## 最后回复")
+            lines.append(last_reply)
+        return "\n".join(lines)
+    return "（会话不存在）"
 
 
 def get_session_meta(session_id: str) -> dict | None:

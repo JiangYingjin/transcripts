@@ -14,6 +14,8 @@ from transcripts.projection import (
     Part,
     RenderOpts,
     Turn,
+    render_patch,
+    render_tool,
     render_tool_summary,
     select_turns,
 )
@@ -140,6 +142,50 @@ class RenderToolSummaryTest(unittest.TestCase):
         self.assertIn("…", line)
 
 
+class RenderPatchTest(unittest.TestCase):
+    def test_summary_files_only(self):
+        opts = RenderOpts.from_flags(tools="summary")
+        self.assertEqual(
+            render_patch({"type": "patch", "files": ["/a.py", "/b.py"]}, opts),
+            "[编辑: /a.py, /b.py]",
+        )
+
+    def test_short_files_only_keeps_list(self):
+        # Kilo 的 patch 只有 files 字段；short 档也不能丢「改了哪些文件」
+        opts = RenderOpts.from_flags()
+        self.assertEqual(render_patch({"type": "patch", "files": ["/a.py"]}, opts), "[编辑: /a.py]")
+
+    def test_off_and_errors_hide(self):
+        for mode in ("off", "errors"):
+            opts = RenderOpts.from_flags(tools=mode)
+            self.assertEqual(render_patch({"type": "patch", "files": ["/a.py"]}, opts), "")
+
+    def test_diff_text(self):
+        opts = RenderOpts.from_flags(tools="full")
+        body = render_patch({"type": "patch", "files": ["/a.py"], "text": "-old\n+new"}, opts)
+        self.assertIn("[编辑差异: /a.py]", body)
+        self.assertIn("+new", body)
+
+    def test_many_files_truncated_in_summary(self):
+        opts = RenderOpts.from_flags(tools="summary")
+        files = [f"/f{i}.py" for i in range(8)]
+        self.assertTrue(render_patch({"type": "patch", "files": files}, opts).endswith("…]"))
+
+
+class RenderToolErrorsTest(unittest.TestCase):
+    def test_success_hidden(self):
+        opts = RenderOpts.from_flags(tools="errors")
+        self.assertEqual(render_tool({"tool": "Bash", "state": {"input": {"command": "ls"}, "output": "ok"}}, opts), "")
+
+    def test_failure_shown(self):
+        opts = RenderOpts.from_flags(tools="errors")
+        line = render_tool(
+            {"tool": "Bash", "state": {"input": {"command": "false"}, "error": "exit 1"}}, opts
+        )
+        self.assertIn("[工具: Bash] false", line)
+        self.assertIn("错误: exit 1", line)
+
+
 class RenderOptsTest(unittest.TestCase):
     def test_zcode_defaults(self):
         opts = RenderOpts.from_flags()
@@ -188,6 +234,15 @@ class TailCliTest(unittest.TestCase):
         args = self._parse(["kilo", "tail", "ses_x"])
         self.assertEqual(args.func.__name__, "cmd_kilo_tail")
         self.assertIsNone(args.last)
+
+    def test_info_defaults(self):
+        args = self._parse(["zcode", "info", "sess_x"])
+        self.assertEqual(args.max_turns, 20)
+        self.assertEqual(args.func.__name__, "cmd_zcode_info")
+
+    def test_info_alias(self):
+        args = self._parse(["zc", "i", "sess_x", "-n", "5"])
+        self.assertEqual(args.max_turns, 5)
 
     def test_tail_overrides(self):
         args = self._parse(["zcode", "tail", "sess_x", "--tools", "summary", "--reasoning", "short"])
@@ -306,6 +361,25 @@ class ZCodeFormatProjectionTest(unittest.TestCase):
     def test_tail_short_session_no_duplicate(self):
         body = zcode.format_session("sess_p", last=99, first_prompt_preview=True)
         self.assertNotIn("首轮请求：", body)
+
+    def test_info_outline(self):
+        body = zcode.format_info("sess_p")
+        self.assertIn("规模：3 轮", body)
+        self.assertIn("工具 3 次", body)
+        self.assertIn("## 轮次", body)
+        self.assertIn("1. 问题 1", body)
+        self.assertIn("3. 问题 3", body)
+        self.assertIn("## 最后回复", body)
+        self.assertIn("回答 3", body)
+
+    def test_info_max_turns(self):
+        body = zcode.format_info("sess_p", max_turns=2)
+        self.assertIn("2. 问题 2", body)
+        self.assertNotIn("3. 问题 3", body)
+        self.assertIn("共 3 轮", body)
+
+    def test_info_missing(self):
+        self.assertEqual(zcode.format_info("nope"), "（会话不存在）")
 
     def test_missing_session(self):
         self.assertEqual(zcode.format_session("nope"), "（会话不存在）")

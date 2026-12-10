@@ -80,8 +80,17 @@ transcripts zcode tail sess_xxx
 # 只看最后 1 轮
 transcripts zcode tail sess_xxx -n 1
 
-# 要执行轨迹但不要内容：工具压成一行摘要
-transcripts zcode tail sess_xxx -n 5 --tools summary
+# 要执行轨迹但不要内容：工具压成一行摘要（含改了哪些文件）
+transcripts zcode tail sess_xxx --tools summary
+
+# 只看失败的工具调用
+transcripts zcode tail sess_xxx --tools errors
+```
+
+不知道会话里有什么时，先看概览：
+
+```bash
+transcripts zcode info sess_xxx   # 规模 + 每轮 prompt 首行 + 最后回复
 ```
 
 为什么默认给全部正文：最近 40 个会话实测，全量正文（工具/推理 off）P50 仅 6.1 KB、P90 28 KB、最大 45 KB——砍掉低价值内容后，剩下的对话本身很小。`-n N` 需要时再收窄到末尾 N 轮，此时会额外附一行**首轮请求摘要**提供任务起点（首轮已在范围内则自动省略）。
@@ -106,7 +115,7 @@ transcripts zcode view sess_xxx --last 5 --max-chars 20000
 |---|---|---|
 | `--last [N]` | 默认 1 | 只保留最近 N 轮 |
 | `--turn N` / `--turns A-B` | 1-based | 只保留指定轮次 |
-| `--tools` | `off`/`summary`/`short`/`full` | 工具块：省略 / 一行摘要 / 默认截断 / 全文 |
+| `--tools` | `off`/`errors`/`summary`/`short`/`full` | 工具块：省略 / 只看失败 / 一行摘要 / 默认截断 / 全文 |
 | `--reasoning` | `off`/`short`/`full` | 推理：省略 / 500 字 / 全文 |
 | `--brief` | — | 速读预设 = `--tools summary --reasoning off` |
 | `--max-chars N` | — | 正文总预算，超出自动降级 |
@@ -133,6 +142,7 @@ transcripts
 │   ├── list                  # 列出会话（默认 interactive + fork）
 │   ├── search <pat>          # 按标题/正文搜索（空格分隔为 AND）
 │   ├── tail <session_id>     # 查看对话正文（默认全部轮次）
+│   ├── info <session_id>     # 会话概览：轮次目录 + 规模 + 最后回复
 │   ├── view <session_id>     # 查看会话（跳过 synthetic / 系统提醒）
 │   ├── save <session_id>     # 保存完整会话到磁盘
 │   ├── prompts               # 最近的用户 prompts
@@ -140,6 +150,7 @@ transcripts
 ├── kilo                      # KiloCode / OpenCode SQLite 会话
 │   ├── list                  # 列出会话
 │   ├── tail <session_id>     # 查看对话正文（默认全部轮次）
+│   ├── info <session_id>     # 会话概览
 │   ├── view <session_id>     # 查看会话详情
 │   ├── save <session_id>     # 保存到磁盘
 │   ├── favorite <session_id> # 收藏/取消收藏

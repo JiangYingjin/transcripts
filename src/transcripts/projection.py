@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass, field
 
-TOOL_MODES = ("off", "summary", "short", "full")
+TOOL_MODES = ("off", "errors", "summary", "short", "full")
 REASONING_MODES = ("off", "short", "full")
 DEFAULT_TOOL_IN_LIMIT = 1000
 DEFAULT_TOOL_OUT_LIMIT = 2000
@@ -127,6 +127,10 @@ def render_tool(pdata: dict, opts: RenderOpts, *, strip_agent: bool = False) -> 
     """渲染一个 tool part；strip_agent 用于 ZCode 的 Agent 输出框架剥离。"""
     if opts.tools == "off":
         return ""
+    if opts.tools == "errors":
+        if not (pdata.get("state") or {}).get("error"):
+            return ""
+        return render_tool_summary(pdata)
     if opts.tools == "summary":
         return render_tool_summary(pdata)
     name = pdata.get("tool") or "unknown_tool"
@@ -147,6 +151,35 @@ def render_tool(pdata: dict, opts: RenderOpts, *, strip_agent: bool = False) -> 
     if err:
         snippet += f"\n错误: {trunc(err, opts.tool_err_limit)}"
     return snippet
+
+
+def render_patch(pdata: dict, opts: RenderOpts) -> str:
+    """渲染 patch part。
+
+    Kilo/OpenCode 的 patch 只有 `files` 文件列表（无 diff 文本），ZCode 无此类型；
+    旧格式可能带 `text`/`patch` 字段。文件列表本身是高价值信息（改了什么），
+    因此在 summary 档保留一行，off/errors 档省略。
+    """
+    if opts.tools in ("off", "errors"):
+        return ""
+    files = pdata.get("files") or []
+    if not isinstance(files, list):
+        files = []
+    text = pdata.get("text") or pdata.get("patch") or ""
+    if opts.tools == "summary":
+        if not files:
+            return ""
+        shown = ", ".join(str(f) for f in files[:5])
+        more = "…" if len(files) > 5 else ""
+        return f"[编辑: {shown}{more}]"
+    if not text:
+        if not files:
+            return ""
+        return "[编辑: " + ", ".join(str(f) for f in files) + "]"
+    header = "[编辑差异]"
+    if files:
+        header = "[编辑差异: " + ", ".join(str(f) for f in files) + "]"
+    return f"{header}\n{text}"
 
 
 def fmt_kb(chars: int) -> str:
