@@ -71,20 +71,20 @@ transcripts codex index
 
 ## 快速阅读（投影）
 
-`view` 默认输出完整转写，长会话很容易到几百 KB。**日常读会话用 `tail`**，输出全部轮次的对话正文（工具与推理都省略）：
+`view` 默认输出完整转写，长会话很容易到几百 KB。**日常读会话用 `dialog`**，输出全部轮次的对话正文（工具与推理都省略）——价值密度最高的入口：
 
 ```bash
-# 默认：全部轮次正文
+# 认定入口：全部对话正文
+transcripts zcode dialog sess_xxx
+
+# 只看末尾：最后 2 轮（附首轮请求摘要）
 transcripts zcode tail sess_xxx
 
-# 只看最后 1 轮
-transcripts zcode tail sess_xxx -n 1
-
 # 要执行轨迹但不要内容：工具压成一行摘要（含改了哪些文件）
-transcripts zcode tail sess_xxx --tools summary
+transcripts zcode dialog sess_xxx --tools summary
 
 # 只看失败的工具调用
-transcripts zcode tail sess_xxx --tools errors
+transcripts zcode dialog sess_xxx --tools errors
 ```
 
 不知道会话里有什么时，先看概览：
@@ -93,7 +93,7 @@ transcripts zcode tail sess_xxx --tools errors
 transcripts zcode info sess_xxx   # 规模 + 每轮 prompt 首行 + 最后回复
 ```
 
-为什么默认给全部正文：最近 40 个会话实测，全量正文（工具/推理 off）P50 仅 6.1 KB、P90 28 KB、最大 45 KB——砍掉低价值内容后，剩下的对话本身很小。`-n N` 需要时再收窄到末尾 N 轮，此时会额外附一行**首轮请求摘要**提供任务起点（首轮已在范围内则自动省略）。
+为什么 `dialog` 直接给全部正文：最近 40 个会话实测，全量正文（工具/推理 off）P50 仅 6.1 KB、P90 28 KB、最大 45 KB——砍掉低价值内容后，剩下的对话本身很小。`tail -n N` 用于只看末尾，此时会额外附一行**首轮请求摘要**提供任务起点（首轮已在范围内则自动省略）。
 
 `view` 的投影参数用于更细的控制：
 
@@ -141,7 +141,8 @@ transcripts
 ├── zcode                     # ZCode SQLite 会话
 │   ├── list                  # 列出会话（默认 interactive + fork）
 │   ├── search <pat>          # 按标题/正文搜索（空格分隔为 AND）
-│   ├── tail <session_id>     # 查看对话正文（默认全部轮次）
+│   ├── dialog <session_id>   # 全部对话正文（工具/推理省略）
+│   ├── tail <session_id>     # 最后 N 轮对话正文（默认 2）
 │   ├── info <session_id>     # 会话概览：轮次目录 + 规模 + 最后回复
 │   ├── view <session_id>     # 查看会话（跳过 synthetic / 系统提醒）
 │   ├── save <session_id>     # 保存完整会话到磁盘
@@ -149,7 +150,8 @@ transcripts
 │   └── index                 # 维护 transcripts_recall_* 派生索引
 ├── kilo                      # KiloCode / OpenCode SQLite 会话
 │   ├── list                  # 列出会话
-│   ├── tail <session_id>     # 查看对话正文（默认全部轮次）
+│   ├── dialog <session_id>   # 全部对话正文
+│   ├── tail <session_id>     # 最后 N 轮对话正文（默认 2）
 │   ├── info <session_id>     # 会话概览
 │   ├── view <session_id>     # 查看会话详情
 │   ├── save <session_id>     # 保存到磁盘

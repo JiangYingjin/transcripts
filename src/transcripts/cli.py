@@ -14,6 +14,7 @@ ALIASES = {
     "list": ("ls", "l"),
     "search": ("find", "grep"),
     "view": ("show", "cat", "read", "get"),
+    "dialog": ("dlg", "chat"),
     "tail": ("t",),
     "info": ("i",),
     "save": ("export", "dump"),
@@ -214,6 +215,19 @@ def cmd_kilo_view(args):
         print(f"已保存到 {out_path}")
     else:
         print(body)
+
+
+def cmd_kilo_dialog(args):
+    body = kilocode.format_session(
+        args.session_id,
+        tools=args.tools,
+        reasoning=args.reasoning,
+        max_chars=args.max_chars,
+    )
+    if body == "（会话不存在）":
+        print(body, file=sys.stderr)
+        sys.exit(1)
+    print(body)
 
 
 def cmd_kilo_tail(args):
@@ -435,16 +449,36 @@ def _add_view_projection_args(p) -> None:
     )
 
 
+def _add_dialog_args(p) -> None:
+    """dialog：输出全部轮次的对话正文（工具/推理都省略）。"""
+    p.add_argument("session_id")
+    p.add_argument(
+        "--tools",
+        choices=["off", "errors", "summary", "short", "full"],
+        default="off",
+        help="工具块投影（默认 off；errors 只看失败调用）",
+    )
+    p.add_argument(
+        "--reasoning",
+        choices=["off", "short", "full"],
+        default="off",
+        help="推理投影（默认 off）",
+    )
+    p.add_argument(
+        "--max-chars", type=int, default=None, metavar="N", help="正文总字符预算，超出自动降级"
+    )
+
+
 def _add_tail_args(p) -> None:
-    """tail：默认输出全部轮次的对话正文（工具/推理都省略）。"""
+    """tail：只看最后 N 轮对话正文（默认 2 轮，附首轮请求摘要）。"""
     p.add_argument("session_id")
     p.add_argument(
         "-n",
         "--last",
         type=int,
-        default=None,
+        default=2,
         metavar="N",
-        help="只保留最后 N 轮（默认全部轮次）",
+        help="保留最后 N 轮（默认 2）",
     )
     p.add_argument(
         "--tools",
@@ -505,6 +539,19 @@ def cmd_zcode_view(args):
         print(f"已保存到 {out_path}")
     else:
         print(body)
+
+
+def cmd_zcode_dialog(args):
+    body = zcode.format_session(
+        args.session_id,
+        tools=args.tools,
+        reasoning=args.reasoning,
+        max_chars=args.max_chars,
+    )
+    if body in ("（会话不存在）", "（数据库不存在）"):
+        print(body, file=sys.stderr)
+        sys.exit(1)
+    print(body)
 
 
 def cmd_zcode_tail(args):
@@ -713,6 +760,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_view_projection_args(p)
     p.set_defaults(func=cmd_kilo_view)
 
+    p = ksub.add_parser("dialog", aliases=ALIASES["dialog"], help="查看全部对话正文（工具/推理省略）")
+    _add_dialog_args(p)
+    p.set_defaults(func=cmd_kilo_dialog)
+
     p = ksub.add_parser("tail", aliases=ALIASES["tail"], help="查看会话最后 N 轮对话正文（工具/推理默认省略）")
     _add_tail_args(p)
     p.set_defaults(func=cmd_kilo_tail)
@@ -810,6 +861,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--include-synthetic", action="store_true", help="显示系统注入文本（调试用）")
     _add_view_projection_args(p)
     p.set_defaults(func=cmd_zcode_view)
+
+    p = zsub.add_parser("dialog", aliases=ALIASES["dialog"], help="查看全部对话正文（工具/推理省略，价值密度最高的入口）")
+    _add_dialog_args(p)
+    p.set_defaults(func=cmd_zcode_dialog)
 
     p = zsub.add_parser("tail", aliases=ALIASES["tail"], help="查看会话最后 N 轮对话正文（工具/推理默认省略）")
     _add_tail_args(p)

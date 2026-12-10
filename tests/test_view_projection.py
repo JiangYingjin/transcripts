@@ -221,9 +221,24 @@ class TailCliTest(unittest.TestCase):
 
     def test_tail_defaults(self):
         args = self._parse(["zcode", "tail", "sess_x"])
-        self.assertIsNone(args.last)  # 默认全部轮次
+        self.assertEqual(args.last, 2)
         self.assertEqual(args.tools, "off")
         self.assertEqual(args.reasoning, "off")
+
+    def test_dialog_defaults(self):
+        args = self._parse(["zcode", "dialog", "sess_x"])
+        self.assertEqual(args.func.__name__, "cmd_zcode_dialog")
+        self.assertFalse(hasattr(args, "last"))
+        self.assertEqual(args.tools, "off")
+        self.assertEqual(args.reasoning, "off")
+
+    def test_dialog_alias(self):
+        args = self._parse(["zc", "dlg", "sess_x"])
+        self.assertEqual(args.func.__name__, "cmd_zcode_dialog")
+
+    def test_kilo_dialog(self):
+        args = self._parse(["kilo", "chat", "ses_x"])
+        self.assertEqual(args.func.__name__, "cmd_kilo_dialog")
 
     def test_tail_alias_and_count(self):
         args = self._parse(["zc", "t", "sess_x", "-n", "5"])
@@ -233,7 +248,7 @@ class TailCliTest(unittest.TestCase):
     def test_kilo_tail(self):
         args = self._parse(["kilo", "tail", "ses_x"])
         self.assertEqual(args.func.__name__, "cmd_kilo_tail")
-        self.assertIsNone(args.last)
+        self.assertEqual(args.last, 2)
 
     def test_info_defaults(self):
         args = self._parse(["zcode", "info", "sess_x"])
