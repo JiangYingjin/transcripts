@@ -8,7 +8,7 @@ import time
 import unittest
 from unittest import mock
 
-from transcripts import kilocode, zcode
+from transcripts import cli, kilocode, zcode
 from transcripts.projection import (
     Message,
     Part,
@@ -169,6 +169,32 @@ class RenderOptsTest(unittest.TestCase):
         self.assertIsNone(opts.reasoning_limit)
 
 
+class TailCliTest(unittest.TestCase):
+    def _parse(self, argv):
+        return cli.build_parser().parse_args(cli.preprocess_argv(argv))
+
+    def test_tail_defaults(self):
+        args = self._parse(["zcode", "tail", "sess_x"])
+        self.assertEqual(args.last, 2)
+        self.assertEqual(args.tools, "off")
+        self.assertEqual(args.reasoning, "off")
+
+    def test_tail_alias_and_count(self):
+        args = self._parse(["zc", "t", "sess_x", "-n", "5"])
+        self.assertEqual(args.last, 5)
+        self.assertEqual(args.func.__name__, "cmd_zcode_tail")
+
+    def test_kilo_tail(self):
+        args = self._parse(["kilo", "tail", "ses_x"])
+        self.assertEqual(args.func.__name__, "cmd_kilo_tail")
+        self.assertEqual(args.last, 2)
+
+    def test_tail_overrides(self):
+        args = self._parse(["zcode", "tail", "sess_x", "--tools", "summary", "--reasoning", "short"])
+        self.assertEqual(args.tools, "summary")
+        self.assertEqual(args.reasoning, "short")
+
+
 class ZCodeFormatProjectionTest(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -270,6 +296,16 @@ class ZCodeFormatProjectionTest(unittest.TestCase):
         body = zcode.format_session("sess_p", max_chars=1)
         self.assertIn("预算降级", body)
         self.assertIn("已到最小投影仍超预算", body)
+
+    def test_tail_includes_first_prompt(self):
+        body = zcode.format_session(
+            "sess_p", last=1, tools="off", reasoning="off", first_prompt_preview=True
+        )
+        self.assertIn("首轮请求：问题 1", body)
+
+    def test_tail_short_session_no_duplicate(self):
+        body = zcode.format_session("sess_p", last=99, first_prompt_preview=True)
+        self.assertNotIn("首轮请求：", body)
 
     def test_missing_session(self):
         self.assertEqual(zcode.format_session("nope"), "（会话不存在）")

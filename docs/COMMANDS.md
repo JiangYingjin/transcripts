@@ -222,6 +222,14 @@ transcripts kilo view <session_id> [-d] [-o PATH] [--last [N]] [--turn N] [--tur
 普通文本内容...
 ```
 
+## `kilo tail`
+
+查看 Kilo/OpenCode 会话最后 N 轮的对话正文，参数与默认值同 `zcode tail`（默认 2 轮、工具/推理 off）。
+
+```bash
+transcripts kilo tail <session_id> [-n N] [--tools MODE] [--reasoning MODE] [--max-chars N]
+```
+
 ## `kilo save`
 
 保存会话到 `~/.local/share/transcripts/exports/` 目录。
@@ -393,6 +401,26 @@ transcripts zcode view <session_id> [-d] [-o PATH] [--full] [--include-synthetic
 - `--tools summary` 输出 `[工具: Bash] 命令 → 24 行 / 1200 字符`；有错误时优先显示 `→ 错误: …`。
 - `--max-chars` 降级顺序固定：工具输出 400 → 推理 300 → 工具输出 120 → 省略推理 → 工具块降为摘要 → 工具输入 200 → 从最早轮次整轮丢弃。走完仍超预算时头部标注「已到最小投影仍超预算」。
 - 不带投影参数时输出与旧版逐字节一致。
+
+## `zcode tail`
+
+查看会话最后 N 轮的**对话正文**：工具与推理默认都省略。日常读会话的推荐入口。
+
+```bash
+transcripts zcode tail <session_id> [-n N] [--tools MODE] [--reasoning MODE] [--max-chars N]
+```
+
+| 参数 | 类型 | 默认 | 说明 |
+|------|------|------|------|
+| `session_id` | str | **必填** | ZCode 会话 ID |
+| `-n`, `--last` | int | `2` | 保留最近 N 轮 |
+| `--tools` | `off`/`summary`/`short`/`full` | `off` | 需要执行轨迹时用 `summary` |
+| `--reasoning` | `off`/`short`/`full` | `off` | 需要推理过程时打开 |
+| `--max-chars N` | int | — | 正文总预算 |
+
+默认 2 轮的依据：最近 40 个会话里，last 1 轮正文 P50 1.7 KB、last 2 轮 P50 4.0 KB / P90 7.4 KB；会话本身轮次 P50 = 3，多数会话两轮已覆盖大半。`tail` 支持别名 `t`，也支持 `transcripts zc t <id>`。
+
+输出在投影统计行后额外给一行 **`首轮请求：…`**（第一条真实 user prompt 的前 120 字）。实测长会话的最后 2 轮经常是「还是不行」「继续」这类碎片反馈，只看末尾无法判断任务全貌；首轮摘要提供任务起点。若首轮本身就在选中的 N 轮内（短会话），该行自动省略，不重复。
 
 ## `zcode save`
 

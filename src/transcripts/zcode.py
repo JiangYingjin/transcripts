@@ -575,6 +575,22 @@ def _collect_turns(conn: sqlite3.Connection, session_id: str) -> list[Turn]:
     return turns
 
 
+def _first_prompt_text(turns: list[Turn], limit: int = 120) -> str:
+    """会话第一条真实 user prompt 的一行摘要（给 tail 提供任务起点）。"""
+    for turn in turns:
+        for msg in turn.messages:
+            if msg.role != "user":
+                continue
+            for part in msg.parts:
+                if part.kind != "text" or part.pdata.get("synthetic"):
+                    continue
+                text = (part.pdata.get("text") or "").strip()
+                if text:
+                    flat = " ".join(text.split())
+                    return flat[:limit] + ("…" if len(flat) > limit else "")
+    return ""
+
+
 def format_session(
     session_id: str,
     *,
@@ -587,6 +603,7 @@ def format_session(
     tools: str | None = None,
     reasoning: str | None = None,
     max_chars: int | None = None,
+    first_prompt_preview: bool = False,
 ) -> str:
     conn = _connect(readonly=True)
     if conn is None:
@@ -655,6 +672,13 @@ def format_session(
                 note += f" ｜ 已到最小投影仍超预算（目标 {fmt_kb(max_chars)}）"
             lines.append("投影：" + " ｜ ".join(parts) + note)
             lines.append("")
+
+        # tail 场景：最后几轮常是碎片交互，补一行首轮请求提供任务起点
+        if first_prompt_preview and not any(t.index == 1 for t in selected):
+            preview = _first_prompt_text(all_turns)
+            if preview:
+                lines.append(f"首轮请求：{preview}")
+                lines.append("")
 
         if body:
             lines.append(body)

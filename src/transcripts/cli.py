@@ -14,6 +14,7 @@ ALIASES = {
     "list": ("ls", "l"),
     "search": ("find", "grep"),
     "view": ("show", "cat", "read", "get"),
+    "tail": ("t",),
     "save": ("export", "dump"),
     "favorite": ("fav",),
     "favorites": ("favs", "stars"),
@@ -214,6 +215,21 @@ def cmd_kilo_view(args):
         print(body)
 
 
+def cmd_kilo_tail(args):
+    body = kilocode.format_session(
+        args.session_id,
+        last=args.last,
+        tools=args.tools,
+        reasoning=args.reasoning,
+        max_chars=args.max_chars,
+        first_prompt_preview=True,
+    )
+    if body == "（会话不存在）":
+        print(body, file=sys.stderr)
+        sys.exit(1)
+    print(body)
+
+
 def cmd_kilo_save(args):
     try:
         path = kilocode.save_session(args.session_id)
@@ -410,6 +426,29 @@ def _add_view_projection_args(p) -> None:
     )
 
 
+def _add_tail_args(p) -> None:
+    """tail：默认只看最近 2 轮对话正文（工具/推理都省略）。"""
+    p.add_argument("session_id")
+    p.add_argument(
+        "-n", "--last", type=int, default=2, metavar="N", help="保留最近 N 轮（默认 2）"
+    )
+    p.add_argument(
+        "--tools",
+        choices=["off", "summary", "short", "full"],
+        default="off",
+        help="工具块投影（默认 off）",
+    )
+    p.add_argument(
+        "--reasoning",
+        choices=["off", "short", "full"],
+        default="off",
+        help="推理投影（默认 off）",
+    )
+    p.add_argument(
+        "--max-chars", type=int, default=None, metavar="N", help="正文总字符预算，超出自动降级"
+    )
+
+
 def _parse_turns_range(value: str) -> tuple[int, int]:
     """`--turns 2-4` / `--turns 3` → (a, b)。"""
     value = value.strip()
@@ -452,6 +491,21 @@ def cmd_zcode_view(args):
         print(f"已保存到 {out_path}")
     else:
         print(body)
+
+
+def cmd_zcode_tail(args):
+    body = zcode.format_session(
+        args.session_id,
+        last=args.last,
+        tools=args.tools,
+        reasoning=args.reasoning,
+        max_chars=args.max_chars,
+        first_prompt_preview=True,
+    )
+    if body in ("（会话不存在）", "（数据库不存在）"):
+        print(body, file=sys.stderr)
+        sys.exit(1)
+    print(body)
 
 
 def cmd_zcode_save(args):
@@ -637,6 +691,10 @@ def build_parser() -> argparse.ArgumentParser:
     _add_view_projection_args(p)
     p.set_defaults(func=cmd_kilo_view)
 
+    p = ksub.add_parser("tail", aliases=ALIASES["tail"], help="查看会话最后 N 轮对话正文（工具/推理默认省略）")
+    _add_tail_args(p)
+    p.set_defaults(func=cmd_kilo_tail)
+
     p = ksub.add_parser("save", aliases=ALIASES["save"], help="保存会话到默认导出目录（可用 TRANSCRIPTS_EXPORT_DIR 覆盖）")
     p.add_argument("session_id")
     p.set_defaults(func=cmd_kilo_save)
@@ -725,6 +783,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--include-synthetic", action="store_true", help="显示系统注入文本（调试用）")
     _add_view_projection_args(p)
     p.set_defaults(func=cmd_zcode_view)
+
+    p = zsub.add_parser("tail", aliases=ALIASES["tail"], help="查看会话最后 N 轮对话正文（工具/推理默认省略）")
+    _add_tail_args(p)
+    p.set_defaults(func=cmd_zcode_tail)
 
     p = zsub.add_parser("save", aliases=ALIASES["save"], help="保存 ZCode 会话到默认导出目录（可用 TRANSCRIPTS_EXPORT_DIR 覆盖）")
     p.add_argument("session_id")
