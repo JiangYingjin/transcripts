@@ -10,6 +10,17 @@ from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import paths, zcode_index
+from .projection import (
+    Message,
+    Part,
+    RenderOpts,
+    Turn,
+    fmt_kb,
+    render_tool,
+    select_turns,
+    shrink_to_budget,
+    trunc,
+)
 
 CHINA_TZ = ZoneInfo("Asia/Shanghai")
 TIME_FMT = "%Y-%m-%d %H:%M:%S"
@@ -441,13 +452,7 @@ def recent_prompts(
         conn.close()
 
 
-def _trunc(text: str, limit: int | None) -> str:
-    if limit is None or len(text) <= limit:
-        return text
-    return text[:limit] + "…"
-
-
-def _strip_agent_frame(text: str) -> str:
+def strip_agent_frame(text: str) -> str:
     marker = "report follows:"
     idx = text.find(marker)
     if idx != -1:
@@ -455,11 +460,133 @@ def _strip_agent_frame(text: str) -> str:
     return "\n".join(line.removeprefix("  ") for line in text.splitlines()).strip()
 
 
+def _render_part(part: Part, opts: RenderOpts, *, include_synthetic: bool) -> str:
+    p = part.pdata
+    ptype = part.kind
+    if ptype == "text":
+        text = p.get("text") or ""
+        if not text.strip():
+            return ""
+        if p.get("synthetic") and not include_synthetic:
+            return ""
+        return text
+    if ptype == "reasoning":
+        if opts.reasoning == "off":
+            return ""
+        text = p.get("text") or ""
+        if not text.strip():
+            return ""
+        return f"[推理] {trunc(text, opts.reasoning_limit)}"
+    if ptype == "tool":
+        return render_tool(p, opts, strip_agent=True)
+    if ptype == "patch":
+        text = p.get("text") or p.get("patch") or ""
+        if text.strip():
+            return f"[编辑差异]\n{text}"
+        return ""
+    if ptype == "timeline":
+        ttype = p.get("timelineType")
+        if ttype == "model_change":
+            model = (p.get("toModel") or {}).get("label") or (p.get("toModel") or {}).get("modelID")
+            return f"[模型切换 → {model or '?'}]"
+        if ttype == "context_compaction":
+            return "[上下文压缩]"
+        if ttype == "session_fork":
+            return "[会话分叉]"
+        if ttype == "goal_verification":
+            return "[目标校验]"
+        return ""
+    if ptype == "compaction":
+        return "[上下文压缩]"
+    if ptype == "file":
+        name = p.get("filename") or os.path.basename(p.get("url") or "")
+        return f"[附件: {name}]" if name else ""
+    return ""
+
+
+def _render_turns(turns: list[Turn], opts: RenderOpts, *, include_synthetic: bool) -> str:
+    lines: list[str] = []
+    for turn in turns:
+        for msg in turn.messages:
+            content = [_render_part(p, opts, include_synthetic=include_synthetic) for p in msg.parts]
+            body = "\n\n".join(x for x in content if x and x.strip())
+            if body:
+                lines.append("## User" if msg.role == "user" else "## Assistant")
+                lines.append("")
+                lines.append(body)
+                lines.append("")
+    return "\n".join(lines)
+
+
+def _collect_turns(conn: sqlite3.Connection, session_id: str) -> list[Turn]:
+    """按「真实 user prompt」切分轮次；parts 按 part 顺序挂在消息上。"""
+    cur = conn.execute(
+        "SELECT id, data, time_created, sequence FROM message "
+        "WHERE session_id=? ORDER BY sequence, time_created, id",
+        (session_id,),
+    )
+    messages = cur.fetchall()
+    cur.close()
+    cur = conn.execute(
+        "SELECT message_id, data, sequence, time_created, id FROM part "
+        "WHERE session_id=? ORDER BY sequence, time_created, id",
+        (session_id,),
+    )
+    parts = cur.fetchall()
+    cur.close()
+    by_message: dict[str, list[Part]] = {}
+    for part in parts:
+        try:
+            pdata = json.loads(part["data"])
+        except (TypeError, json.JSONDecodeError):
+            continue
+        by_message.setdefault(part["message_id"], []).append(
+            Part(kind=pdata.get("type", ""), pdata=pdata)
+        )
+
+    turns: list[Turn] = []
+    current = Turn(index=0, is_prompt=False)
+    prompt_index = 0
+    for msg in messages:
+        try:
+            mdata = json.loads(msg["data"])
+        except (TypeError, json.JSONDecodeError):
+            continue
+        role = (mdata.get("role") or "").lower()
+        if role not in ("user", "assistant"):
+            continue
+        if (mdata.get("visibility") or "") == "model-only":
+            continue
+        kind = (mdata.get("semantics") or {}).get("kind")
+        if role == "user" and kind not in (None, "user_prompt", "compact_summary"):
+            continue
+        if role == "assistant" and kind not in (None, "assistant_response", "timeline_event"):
+            continue
+        if role == "user" and kind in (None, "", "user_prompt"):
+            prompt_index += 1
+            if current.messages:
+                turns.append(current)
+            current = Turn(index=prompt_index, is_prompt=True)
+        current.messages.append(
+            Message(role=role, parts=by_message.get(msg["id"], []))
+        )
+    if current.messages:
+        turns.append(current)
+    return turns
+
+
 def format_session(
     session_id: str,
     *,
     full: bool = False,
     include_synthetic: bool = False,
+    last: int | None = None,
+    turn: int | None = None,
+    turns_range: tuple[int, int] | None = None,
+    brief: bool = False,
+    tools: str | None = None,
+    reasoning: str | None = None,
+    max_chars: int | None = None,
 ) -> str:
     conn = _connect(readonly=True)
     if conn is None:
@@ -484,105 +611,53 @@ def format_session(
         if directory:
             meta.insert(1, f"工作区：{directory}")
 
-        messages = conn.execute(
-            "SELECT id, data, time_created, sequence FROM message "
-            "WHERE session_id=? ORDER BY sequence, time_created, id",
-            (session_id,),
-        ).fetchall()
-        parts = conn.execute(
-            "SELECT message_id, data, sequence, time_created, id FROM part "
-            "WHERE session_id=? ORDER BY sequence, time_created, id",
-            (session_id,),
-        ).fetchall()
-        by_message: dict[str, list[dict]] = {}
-        for part in parts:
-            try:
-                by_message.setdefault(part["message_id"], []).append(json.loads(part["data"]))
-            except (TypeError, json.JSONDecodeError):
-                continue
+        all_turns = _collect_turns(conn, session_id)
+        selected, scope_desc = select_turns(
+            all_turns, last=last, turn=turn, turns_range=turns_range
+        )
+        opts = RenderOpts.from_flags(full=full, brief=brief, tools=tools, reasoning=reasoning)
+        dropped = 0
+        shrunk = False
+        if max_chars:
+            selected, dropped, shrunk = shrink_to_budget(
+                selected,
+                lambda turns, o: _render_turns(turns, o, include_synthetic=include_synthetic),
+                opts,
+                max_chars,
+            )
 
+        body = _render_turns(selected, opts, include_synthetic=include_synthetic)
         lines = [f"# {title}", " ｜ ".join(meta), ""]
-        tool_input_limit = None if full else 1000
-        tool_output_limit = None if full else 2000
-        error_limit = None if full else 1000
-        reasoning_limit = None if full else 500
 
-        for msg in messages:
-            try:
-                mdata = json.loads(msg["data"])
-            except (TypeError, json.JSONDecodeError):
-                continue
-            role = (mdata.get("role") or "").lower()
-            if role not in ("user", "assistant"):
-                continue
-            if (mdata.get("visibility") or "") == "model-only":
-                continue
-            kind = (mdata.get("semantics") or {}).get("kind")
-            if role == "user" and kind not in (None, "user_prompt", "compact_summary"):
-                continue
-            if role == "assistant" and kind not in (None, "assistant_response", "timeline_event"):
-                continue
+        projected = (
+            scope_desc is not None
+            or brief
+            or tools is not None
+            or reasoning is not None
+            or max_chars is not None
+        )
+        if projected:
+            base_opts = RenderOpts.from_flags()
+            base_chars = len(_render_turns(all_turns, base_opts, include_synthetic=include_synthetic))
+            out_chars = len(body)
+            ratio = f"-{(1 - out_chars / base_chars) * 100:.1f}%" if base_chars else "-0%"
+            parts = []
+            if scope_desc:
+                parts.append(scope_desc)
+            parts.append(f"工具={opts.tools}")
+            parts.append(f"推理={opts.reasoning}")
+            if shrunk:
+                parts.append("预算降级")
+            if dropped:
+                parts.append(f"丢弃最早 {dropped} 轮")
+            note = f" ｜ 正文 {fmt_kb(base_chars)} → {fmt_kb(out_chars)}（{ratio}）"
+            if max_chars and out_chars > max_chars:
+                note += f" ｜ 已到最小投影仍超预算（目标 {fmt_kb(max_chars)}）"
+            lines.append("投影：" + " ｜ ".join(parts) + note)
+            lines.append("")
 
-            content: list[str] = []
-            for pdata in by_message.get(msg["id"], []):
-                ptype = pdata.get("type", "")
-                if ptype == "text":
-                    text = pdata.get("text") or ""
-                    if not text.strip():
-                        continue
-                    if pdata.get("synthetic") and not include_synthetic:
-                        continue
-                    content.append(text)
-                elif ptype == "reasoning":
-                    text = pdata.get("text") or ""
-                    if text.strip():
-                        content.append(f"[推理] {_trunc(text, reasoning_limit)}")
-                elif ptype == "tool":
-                    state = pdata.get("state") or {}
-                    name = pdata.get("tool") or "unknown_tool"
-                    inp = state.get("input")
-                    snippet = f"[工具: {name}]"
-                    if inp:
-                        snippet += f" 输入: {_trunc(json.dumps(inp, ensure_ascii=False), tool_input_limit)}"
-                    out = state.get("output") or ""
-                    if out:
-                        if name == "Agent":
-                            out = _strip_agent_frame(out)
-                        snippet += f"\n输出: {_trunc(out, tool_output_limit)}"
-                    err = state.get("error") or ""
-                    if err:
-                        snippet += f"\n错误: {_trunc(err, error_limit)}"
-                    content.append(snippet)
-                elif ptype == "patch":
-                    text = pdata.get("text") or pdata.get("patch") or ""
-                    if text.strip():
-                        content.append(f"[编辑差异]\n{text}")
-                elif ptype == "timeline":
-                    ttype = pdata.get("timelineType")
-                    if ttype == "model_change":
-                        model = (pdata.get("toModel") or {}).get("label") or (
-                            pdata.get("toModel") or {}
-                        ).get("modelID")
-                        content.append(f"[模型切换 → {model or '?'}]")
-                    elif ttype == "context_compaction":
-                        content.append("[上下文压缩]")
-                    elif ttype == "session_fork":
-                        content.append("[会话分叉]")
-                    elif ttype == "goal_verification":
-                        content.append("[目标校验]")
-                elif ptype == "compaction":
-                    content.append("[上下文压缩]")
-                elif ptype == "file":
-                    name = pdata.get("filename") or os.path.basename(pdata.get("url") or "")
-                    if name:
-                        content.append(f"[附件: {name}]")
-
-            body = "\n\n".join(x for x in content if x and x.strip())
-            if body:
-                lines.append("## User" if role == "user" else "## Assistant")
-                lines.append("")
-                lines.append(body)
-                lines.append("")
+        if body:
+            lines.append(body)
         return "\n".join(lines)
     finally:
         conn.close()

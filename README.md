@@ -69,6 +69,47 @@ transcripts codex index
 - ZCode 覆盖正文（非 synthetic）；Kilo 纯 Latin 查询目前只覆盖标题/元数据；Codex 覆盖全 JSONL。
 - 详细实测、边界与反例见 `docs/COMMANDS.md`。
 
+## 快速阅读（投影）
+
+`view` 默认输出完整转写，长会话很容易到几百 KB。用投影参数按价值裁剪：
+
+```bash
+# 只看最后一轮的对话正文（工具、推理全省略）——最省上下文
+transcripts zcode view sess_xxx --last --tools off --reasoning off
+
+# 速读：最近 2 轮，工具压成一行摘要、省略推理
+transcripts zcode view sess_xxx --last 2 --brief
+
+# 只看第 3 轮，工具与推理都保留全文
+transcripts zcode view sess_xxx --turn 3 --tools full --reasoning full
+
+# 总预算 20K 字符：超了按「工具输出→推理→工具输入→旧轮次」自动降级
+transcripts zcode view sess_xxx --last 5 --max-chars 20000
+```
+
+| 参数 | 取值 | 说明 |
+|---|---|---|
+| `--last [N]` | 默认 1 | 只保留最近 N 轮 |
+| `--turn N` / `--turns A-B` | 1-based | 只保留指定轮次 |
+| `--tools` | `off`/`summary`/`short`/`full` | 工具块：省略 / 一行摘要 / 默认截断 / 全文 |
+| `--reasoning` | `off`/`short`/`full` | 推理：省略 / 500 字 / 全文 |
+| `--brief` | — | 速读预设 = `--tools summary --reasoning off` |
+| `--max-chars N` | — | 正文总预算，超出自动降级 |
+| `--full` | — | = `--tools full --reasoning full` |
+
+带投影参数时，输出头部会多一行统计：
+
+```
+投影：最近 1/5 轮 ｜ 工具=summary ｜ 推理=off ｜ 正文 545.9 KB → 25.6 KB（-95.3%）
+```
+
+`--tools summary` 保留“做了什么”的骨架而不带内容：
+
+```
+[工具: Bash] ls -la /root/... → 24 行 / 1200 字符
+[工具: Bash] pytest → 错误: 3 failed
+```
+
 ## 命令概览
 
 ```

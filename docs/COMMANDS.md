@@ -175,10 +175,11 @@ transcripts kilo list [-s PATTERN] [-a] [--fav]
 
 ## `kilo view`
 
-查看或下载单个会话的完整对话。
+查看或下载单个会话的完整对话。默认截断：工具输入不截断、输出/错误 300 字、推理 200 字（历史行为）。
 
 ```bash
-transcripts kilo view <session_id> [-d] [-o PATH]
+transcripts kilo view <session_id> [-d] [-o PATH] [--last [N]] [--turn N] [--turns A-B]
+                       [--tools MODE] [--reasoning MODE] [--brief] [--max-chars N]
 ```
 
 | 参数 | 类型 | 默认 | 说明 |
@@ -186,6 +187,15 @@ transcripts kilo view <session_id> [-d] [-o PATH]
 | `session_id` | str | **必填** | 来自 `list` 输出的 `(id)` |
 | `-d`, `--download` | flag | — | 下载为 `.txt` 文件 |
 | `-o`, `--output` | str | `{session_id}.txt` | 下载保存路径 |
+| `--last [N]` | int | — | 只保留最近 N 轮（不带值 = 1） |
+| `--turn N` | int | — | 只保留第 N 轮（1-based） |
+| `--turns A-B` | str | — | 轮次区间，如 `2-4` 或 `3` |
+| `--tools` | `off`/`summary`/`short`/`full` | `short` | 工具块投影 |
+| `--reasoning` | `off`/`short`/`full` | `short` | 推理投影 |
+| `--brief` | flag | — | 速读预设 = `--tools summary --reasoning off` |
+| `--max-chars N` | int | — | 正文总预算，超出按「工具输出→推理→工具输入→旧轮次」降级 |
+
+投影语义与 `zcode view` 一致；带投影参数时头部多一行 `投影：…` 统计。
 
 输出格式（示例）：
 
@@ -352,11 +362,37 @@ transcripts zcode search 音频 设备 [-n 20]   # 裸多词等价写法
 
 ## `zcode view`
 
-查看/下载会话。默认跳过 `synthetic` 系统注入文本、`system_reminder`/`model-only` 消息；工具输出 2000 字、推理 500 字。`--full` 关闭截断，`--include-synthetic` 仅调试用。
+查看/下载会话。默认跳过 `synthetic` 系统注入文本、`system_reminder`/`model-only` 消息；工具输入 1000 字、输出 2000 字、错误 1000 字、推理 500 字。`--full` 关闭截断，`--include-synthetic` 仅调试用。
 
 ```bash
 transcripts zcode view <session_id> [-d] [-o PATH] [--full] [--include-synthetic]
+                       [--last [N]] [--turn N] [--turns A-B]
+                       [--tools MODE] [--reasoning MODE] [--brief] [--max-chars N]
 ```
+
+| 参数 | 类型 | 默认 | 说明 |
+|------|------|------|------|
+| `session_id` | str | **必填** | ZCode 会话 ID |
+| `-d`, `--download` | flag | — | 下载为 Markdown |
+| `-o`, `--output` | str | 自动命名 | 下载保存路径 |
+| `--full` | flag | — | = `--tools full --reasoning full` |
+| `--include-synthetic` | flag | — | 显示系统注入文本（调试用） |
+| `--last [N]` | int | — | 只保留最近 N 轮（不带值 = 1） |
+| `--turn N` | int | — | 只保留第 N 轮（1-based） |
+| `--turns A-B` | str | — | 轮次区间，如 `2-4` 或 `3` |
+| `--tools` | `off`/`summary`/`short`/`full` | `short` | 工具块：省略 / 一行摘要 / 默认截断 / 全文 |
+| `--reasoning` | `off`/`short`/`full` | `short` | 推理：省略 / 500 字 / 全文 |
+| `--brief` | flag | — | 速读预设 = `--tools summary --reasoning off` |
+| `--max-chars N` | int | — | 正文总预算，超出按「工具输出→推理→工具输入→旧轮次」降级 |
+
+### 轮次与投影
+
+- **一轮** = 一条真实 user prompt 起，到下一条真实 user prompt 之前（含中间的 assistant 消息、工具往返）。`compact_summary` 不占轮次。
+- 带任一投影参数时，头部多一行统计：
+  `投影：最近 1/5 轮 ｜ 工具=summary ｜ 推理=off ｜ 正文 545.9 KB → 25.6 KB（-95.3%）`
+- `--tools summary` 输出 `[工具: Bash] 命令 → 24 行 / 1200 字符`；有错误时优先显示 `→ 错误: …`。
+- `--max-chars` 降级顺序固定：工具输出 400 → 推理 300 → 工具输出 120 → 省略推理 → 工具块降为摘要 → 工具输入 200 → 从最早轮次整轮丢弃。走完仍超预算时头部标注「已到最小投影仍超预算」。
+- 不带投影参数时输出与旧版逐字节一致。
 
 ## `zcode save`
 

@@ -7,6 +7,17 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from . import paths
+from .projection import (
+    Message,
+    Part,
+    RenderOpts,
+    Turn,
+    fmt_kb,
+    render_tool_summary,
+    select_turns,
+    shrink_to_budget,
+    trunc,
+)
 from .textutil import CJK, fold, like_escape, parse_terms, term_grams
 
 CHINA_TZ = ZoneInfo("Asia/Shanghai")
@@ -393,7 +404,122 @@ def recent_prompts(
     return out
 
 
-def format_session(session_id: str) -> str:
+def _collect_turns(db: sqlite3.Connection, session_id: str) -> list[Turn]:
+    """按 user 消息切分轮次；parts 按 rowid 顺序挂在消息上。"""
+    cur = db.execute(
+        """SELECT id, data, time_created
+           FROM message WHERE session_id=?
+           ORDER BY time_created, id""",
+        (session_id,),
+    )
+    msgs = cur.fetchall()
+    cur.close()
+    turns: list[Turn] = []
+    current = Turn(index=0, is_prompt=False)
+    prompt_index = 0
+    for msg in msgs:
+        try:
+            mdata = json.loads(msg["data"])
+        except (TypeError, json.JSONDecodeError):
+            continue
+        role = (mdata.get("role") or "").lower()
+        if role not in ("user", "assistant"):
+            continue
+        if role == "user":
+            prompt_index += 1
+            if current.messages:
+                turns.append(current)
+            current = Turn(index=prompt_index, is_prompt=True)
+        cur = db.execute(
+            "SELECT data FROM part WHERE message_id=? ORDER BY rowid",
+            (msg["id"],),
+        )
+        raw_parts = cur.fetchall()
+        cur.close()
+        collected: list[Part] = []
+        for (pdata_raw,) in raw_parts:
+            try:
+                pdata = json.loads(pdata_raw)
+            except (TypeError, json.JSONDecodeError):
+                continue
+            collected.append(Part(kind=pdata.get("type", ""), pdata=pdata))
+        current.messages.append(Message(role=role, parts=collected))
+    if current.messages:
+        turns.append(current)
+    return turns
+
+
+def _render_kilo_tool(pdata: dict, opts: RenderOpts) -> str:
+    """Kilo 的工具块：summary 与 ZCode 统一；short/full 保持历史格式与默认截断。"""
+    if opts.tools == "off":
+        return ""
+    if opts.tools == "summary":
+        return render_tool_summary(pdata)
+    name = pdata.get("tool", "")
+    state = pdata.get("state") or {}
+    inp = state.get("input", {})
+    out = state.get("output", "")
+    err = state.get("error", "")
+    snippet = f"[工具调用: {name}] 输入: {trunc(json.dumps(inp, ensure_ascii=False), opts.tool_in_limit)}"
+    if out:
+        snippet += f"\n输出: {trunc(out, opts.tool_out_limit)}"
+    if err:
+        snippet += f"\n错误: {trunc(err, opts.tool_err_limit)}"
+    return snippet
+
+
+def _render_part(part: Part, opts: RenderOpts) -> str:
+    p = part.pdata
+    ptype = part.kind
+    if ptype == "tool":
+        return _render_kilo_tool(p, opts)
+    if ptype == "reasoning":
+        if opts.reasoning == "off":
+            return ""
+        rtext = p.get("text", "")
+        if rtext:
+            return f"[推理] {trunc(rtext, opts.reasoning_limit)}"
+        return ""
+    if ptype == "patch":
+        patch_text = p.get("text", "") or p.get("patch", "") or ""
+        if patch_text:
+            return f"[编辑差异]\n{patch_text}"
+    return ""
+
+
+def _render_turns(turns: list[Turn], opts: RenderOpts) -> str:
+    lines: list[str] = []
+    for turn in turns:
+        for msg in turn.messages:
+            content_parts: list[str] = []
+            for part in msg.parts:
+                if part.kind == "text":
+                    # 保持历史行为：text part 无条件拼接（含空串）
+                    content_parts.append(part.pdata.get("text", ""))
+                elif part.kind in ("step-start", "step-finish"):
+                    continue
+                else:
+                    rendered = _render_part(part, opts)
+                    if rendered:
+                        content_parts.append(rendered)
+            content = "\n\n".join(content_parts)
+            label = "## User" if msg.role == "user" else "## Assistant"
+            lines.append(f"{label}\n\n{content}")
+            lines.append("")
+    return "\n".join(lines)
+
+
+def format_session(
+    session_id: str,
+    *,
+    last: int | None = None,
+    turn: int | None = None,
+    turns_range: tuple[int, int] | None = None,
+    brief: bool = False,
+    tools: str | None = None,
+    reasoning: str | None = None,
+    max_chars: int | None = None,
+) -> str:
     lines = []
     for db_label, db in _each_db():
         try:
@@ -412,59 +538,52 @@ def format_session(session_id: str) -> str:
         lines.append(f"项目：{project} ｜ 来源：{db_label} ｜ 创建时间：{created}")
         lines.append("")
 
-        msgs = db.execute(
-            """SELECT id, data, time_created
-               FROM message WHERE session_id=?
-               ORDER BY time_created, id""",
-            (session_id,),
-        ).fetchall()
+        turns = _collect_turns(db, session_id)
+        selected, scope_desc = select_turns(
+            turns, last=last, turn=turn, turns_range=turns_range
+        )
+        opts = RenderOpts.from_flags(
+            brief=brief, tools=tools, reasoning=reasoning, source="kilo"
+        )
+        dropped = 0
+        shrunk = False
+        if max_chars:
+            selected, dropped, shrunk = shrink_to_budget(
+                selected,
+                lambda t, o: _render_turns(t, o),
+                opts,
+                max_chars,
+            )
 
-        for msg in msgs:
-            mdata = json.loads(msg["data"])
-            role = (mdata.get("role") or "").lower()
-            msg_id = msg["id"]
-            label = "## User" if role == "user" else "## Assistant"
-
-            parts = db.execute(
-                "SELECT data FROM part WHERE message_id=? ORDER BY rowid",
-                (msg_id,),
-            ).fetchall()
-
-            content_parts = []
-            for (pdata_raw,) in parts:
-                pdata = json.loads(pdata_raw)
-                ptype = pdata.get("type", "")
-                if ptype == "text":
-                    content_parts.append(pdata.get("text", ""))
-                elif ptype == "tool":
-                    tool_name = pdata.get("tool", "")
-                    inp = pdata.get("state", {}).get("input", {})
-                    out = pdata.get("state", {}).get("output", "")
-                    or_out = pdata.get("state", {}).get("error", "")
-                    snippet = f"[工具调用: {tool_name}] 输入: {json.dumps(inp, ensure_ascii=False)}"
-                    if out:
-                        o = (out[:300] + "…") if len(out) > 300 else out
-                        snippet += f"\n输出: {o}"
-                    if or_out:
-                        o = (or_out[:300] + "…") if len(or_out) > 300 else or_out
-                        snippet += f"\n错误: {o}"
-                    content_parts.append(snippet)
-                elif ptype == "reasoning":
-                    rtext = pdata.get("text", "")
-                    if rtext:
-                        rshort = (rtext[:200] + "…") if len(rtext) > 200 else rtext
-                        content_parts.append(f"[推理] {rshort}")
-                elif ptype == "patch":
-                    patch_text = pdata.get("text", "") or pdata.get("patch", "") or ""
-                    if patch_text:
-                        content_parts.append(f"[编辑差异]\n{patch_text}")
-                elif ptype in ("step-start", "step-finish"):
-                    pass
-
-            content = "\n\n".join(content_parts)
-            lines.append(f"{label}\n\n{content}")
+        body = _render_turns(selected, opts)
+        projected = (
+            scope_desc is not None
+            or brief
+            or tools is not None
+            or reasoning is not None
+            or max_chars is not None
+        )
+        if projected:
+            base_chars = len(_render_turns(turns, RenderOpts.from_flags(source="kilo")))
+            out_chars = len(body)
+            ratio = f"-{(1 - out_chars / base_chars) * 100:.1f}%" if base_chars else "-0%"
+            parts = []
+            if scope_desc:
+                parts.append(scope_desc)
+            parts.append(f"工具={opts.tools}")
+            parts.append(f"推理={opts.reasoning}")
+            if shrunk:
+                parts.append("预算降级")
+            if dropped:
+                parts.append(f"丢弃最早 {dropped} 轮")
+            note = f" ｜ 正文 {fmt_kb(base_chars)} → {fmt_kb(out_chars)}（{ratio}）"
+            if max_chars and out_chars > max_chars:
+                note += f" ｜ 已到最小投影仍超预算（目标 {fmt_kb(max_chars)}）"
+            lines.append("投影：" + " ｜ ".join(parts) + note)
             lines.append("")
 
+        if body:
+            lines.append(body)
         break
 
     if not lines:

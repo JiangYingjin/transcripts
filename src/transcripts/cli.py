@@ -183,7 +183,17 @@ def cmd_kilo_list(args):
 
 
 def cmd_kilo_view(args):
-    body = kilocode.format_session(args.session_id)
+    turns_range = _parse_turns_range(args.turns) if args.turns else None
+    body = kilocode.format_session(
+        args.session_id,
+        last=args.last,
+        turn=args.turn,
+        turns_range=turns_range,
+        brief=args.brief,
+        tools=args.tools,
+        reasoning=args.reasoning,
+        max_chars=args.max_chars,
+    )
     if body == "（会话不存在）":
         print(body, file=sys.stderr)
         sys.exit(1)
@@ -361,11 +371,68 @@ def cmd_zcode_search(args):
     _print_zcode_rows(sessions)
 
 
+def _add_view_projection_args(p) -> None:
+    """view 的投影参数：范围（轮次）+ 内容类型 + 总量预算。"""
+    p.add_argument(
+        "--last",
+        nargs="?",
+        const=1,
+        type=int,
+        default=None,
+        metavar="N",
+        help="只保留最近 N 轮（不带值 = 1 轮）",
+    )
+    p.add_argument("--turn", type=int, help="只保留第 N 轮（1-based）")
+    p.add_argument("--turns", help="只保留轮次区间，如 2-4 或 3")
+    p.add_argument(
+        "--brief",
+        action="store_true",
+        help="速读预设：工具=summary、推理=off（可被 --tools/--reasoning 覆盖）",
+    )
+    p.add_argument(
+        "--tools",
+        choices=["off", "summary", "short", "full"],
+        default=None,
+        help="工具块投影：off 省略 / summary 一行摘要 / short 默认截断 / full 全文",
+    )
+    p.add_argument(
+        "--reasoning",
+        choices=["off", "short", "full"],
+        default=None,
+        help="推理投影：off 省略 / short 默认 500 字 / full 全文",
+    )
+    p.add_argument(
+        "--max-chars",
+        type=int,
+        default=None,
+        metavar="N",
+        help="正文总字符预算，超出按「工具输出→推理→工具输入→旧轮次」降级",
+    )
+
+
+def _parse_turns_range(value: str) -> tuple[int, int]:
+    """`--turns 2-4` / `--turns 3` → (a, b)。"""
+    value = value.strip()
+    if "-" in value:
+        a, b = value.split("-", 1)
+        return int(a), int(b)
+    n = int(value)
+    return n, n
+
+
 def cmd_zcode_view(args):
+    turns_range = _parse_turns_range(args.turns) if args.turns else None
     body = zcode.format_session(
         args.session_id,
         full=args.full,
         include_synthetic=args.include_synthetic,
+        last=args.last,
+        turn=args.turn,
+        turns_range=turns_range,
+        brief=args.brief,
+        tools=args.tools,
+        reasoning=args.reasoning,
+        max_chars=args.max_chars,
     )
     if body in ("（会话不存在）", "（数据库不存在）"):
         print(body, file=sys.stderr)
@@ -567,6 +634,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("session_id")
     p.add_argument("-d", "--download", action="store_true", help="下载为 .txt")
     p.add_argument("-o", "--output", help="下载保存路径")
+    _add_view_projection_args(p)
     p.set_defaults(func=cmd_kilo_view)
 
     p = ksub.add_parser("save", aliases=ALIASES["save"], help="保存会话到默认导出目录（可用 TRANSCRIPTS_EXPORT_DIR 覆盖）")
@@ -653,8 +721,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("session_id")
     p.add_argument("-d", "--download", action="store_true", help="下载为 Markdown")
     p.add_argument("-o", "--output", help="下载保存路径")
-    p.add_argument("--full", action="store_true", help="不截断工具输出/推理")
+    p.add_argument("--full", action="store_true", help="不截断工具输出/推理（= --tools full --reasoning full）")
     p.add_argument("--include-synthetic", action="store_true", help="显示系统注入文本（调试用）")
+    _add_view_projection_args(p)
     p.set_defaults(func=cmd_zcode_view)
 
     p = zsub.add_parser("save", aliases=ALIASES["save"], help="保存 ZCode 会话到默认导出目录（可用 TRANSCRIPTS_EXPORT_DIR 覆盖）")
