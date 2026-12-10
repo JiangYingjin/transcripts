@@ -221,7 +221,7 @@ class TailCliTest(unittest.TestCase):
 
     def test_tail_defaults(self):
         args = self._parse(["zcode", "tail", "sess_x"])
-        self.assertEqual(args.last, 2)
+        self.assertEqual(args.last, 3)
         self.assertEqual(args.tools, "off")
         self.assertEqual(args.reasoning, "off")
 
@@ -248,7 +248,7 @@ class TailCliTest(unittest.TestCase):
     def test_kilo_tail(self):
         args = self._parse(["kilo", "tail", "ses_x"])
         self.assertEqual(args.func.__name__, "cmd_kilo_tail")
-        self.assertEqual(args.last, 2)
+        self.assertEqual(args.last, 3)
 
     def test_info_defaults(self):
         args = self._parse(["zcode", "info", "sess_x"])
@@ -377,6 +377,17 @@ class ZCodeFormatProjectionTest(unittest.TestCase):
         body = zcode.format_session("sess_p", last=99, first_prompt_preview=True)
         self.assertNotIn("首轮请求：", body)
 
+    def test_tail_next_steps_hint(self):
+        body = zcode.format_session(
+            "sess_p", last=1, tools="off", reasoning="off", next_steps=True
+        )
+        self.assertIn("仅显示最后 1/3 轮", body)
+        self.assertIn("dialog <id>", body)
+
+    def test_tail_next_steps_hidden_when_all_shown(self):
+        body = zcode.format_session("sess_p", last=99, tools="off", reasoning="off", next_steps=True)
+        self.assertNotIn("提示：仅显示", body)
+
     def test_info_outline(self):
         body = zcode.format_info("sess_p")
         self.assertIn("规模：3 轮", body)
@@ -386,6 +397,7 @@ class ZCodeFormatProjectionTest(unittest.TestCase):
         self.assertIn("3. 问题 3", body)
         self.assertIn("## 最后回复", body)
         self.assertIn("回答 3", body)
+        self.assertIn("提示：读全部对话正文用 `dialog <id>`", body)
 
     def test_info_max_turns(self):
         body = zcode.format_info("sess_p", max_turns=2)

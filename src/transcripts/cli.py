@@ -238,6 +238,7 @@ def cmd_kilo_tail(args):
         reasoning=args.reasoning,
         max_chars=args.max_chars,
         first_prompt_preview=True,
+        next_steps=True,
     )
     if body == "（会话不存在）":
         print(body, file=sys.stderr)
@@ -470,15 +471,15 @@ def _add_dialog_args(p) -> None:
 
 
 def _add_tail_args(p) -> None:
-    """tail：只看最后 N 轮对话正文（默认 2 轮，附首轮请求摘要）。"""
+    """tail：只看最后 N 轮对话正文（默认 3 轮，附首轮请求摘要与范围提示）。"""
     p.add_argument("session_id")
     p.add_argument(
         "-n",
         "--last",
         type=int,
-        default=2,
+        default=3,
         metavar="N",
-        help="保留最后 N 轮（默认 2）",
+        help="保留最后 N 轮（默认 3）",
     )
     p.add_argument(
         "--tools",
@@ -562,6 +563,7 @@ def cmd_zcode_tail(args):
         reasoning=args.reasoning,
         max_chars=args.max_chars,
         first_prompt_preview=True,
+        next_steps=True,
     )
     if body in ("（会话不存在）", "（数据库不存在）"):
         print(body, file=sys.stderr)

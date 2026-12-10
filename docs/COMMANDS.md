@@ -232,7 +232,7 @@ transcripts kilo dialog <session_id> [--tools MODE] [--reasoning MODE] [--max-ch
 
 ## `kilo tail`
 
-查看最后 N 轮对话正文，参数与默认值同 `zcode tail`（默认 2 轮、工具/推理 off）。
+查看最后 N 轮对话正文，参数与默认值同 `zcode tail`（默认 3 轮、工具/推理 off）。
 
 ```bash
 transcripts kilo tail <session_id> [-n N] [--tools MODE] [--reasoning MODE] [--max-chars N]
@@ -437,7 +437,7 @@ transcripts zcode dialog <session_id> [--tools MODE] [--reasoning MODE] [--max-c
 
 ## `zcode tail`
 
-查看会话**最后 N 轮**的对话正文，默认 2 轮；工具与推理默认都省略。用于只看末尾状态。
+查看会话**最后 N 轮**的对话正文，默认 3 轮；工具与推理默认都省略。用于只看末尾状态。
 
 ```bash
 transcripts zcode tail <session_id> [-n N] [--tools MODE] [--reasoning MODE] [--max-chars N]
@@ -446,12 +446,14 @@ transcripts zcode tail <session_id> [-n N] [--tools MODE] [--reasoning MODE] [--
 | 参数 | 类型 | 默认 | 说明 |
 |------|------|------|------|
 | `session_id` | str | **必填** | ZCode 会话 ID |
-| `-n`, `--last` | int | `2` | 保留最后 N 轮 |
+| `-n`, `--last` | int | `3` | 保留最后 N 轮 |
 | `--tools` | `off`/`errors`/`summary`/`short`/`full` | `off` | 需要执行轨迹时用 `summary`；排错用 `errors` |
 | `--reasoning` | `off`/`short`/`full` | `off` | 需要推理过程时打开 |
 | `--max-chars N` | int | — | 正文总预算 |
 
-输出在投影统计行后额外给一行 **`首轮请求：…`**（第一条真实 user prompt 的前 120 字）：实测长会话的最后 2 轮经常是「还是不行」「继续」这类碎片反馈，只看末尾无法判断任务全貌。若首轮本身就在选中的 N 轮内（短会话），该行自动省略。`tail` 支持别名 `t`，也支持 `transcripts zc t <id>`。
+输出在投影统计行后额外给一行 **`首轮请求：…`**（第一条真实 user prompt 的前 120 字）：实测长会话的最后 2 轮经常是「还是不行」「继续」这类碎片反馈，只看末尾无法判断任务全貌。若首轮本身就在选中的 N 轮内（短会话），该行自动省略。
+
+若未显示全部轮次，末尾再给一行范围提示：`提示：仅显示最后 3/12 轮。更多轮次用 -n N；全部对话正文用 dialog <id>。` `tail` 支持别名 `t`，也支持 `transcripts zc t <id>`。
 
 ## `zcode info`
 

@@ -535,6 +535,7 @@ def format_session(
     reasoning: str | None = None,
     max_chars: int | None = None,
     first_prompt_preview: bool = False,
+    next_steps: bool = False,
 ) -> str:
     lines = []
     for db_label, db in _each_db():
@@ -603,6 +604,17 @@ def format_session(
             preview = _first_prompt_text(turns)
             if preview:
                 lines.append(f"首轮请求：{preview}")
+                lines.append("")
+
+        # 范围提示：让调用方知道只看到一部分、以及如何看更多
+        if next_steps:
+            total_prompts = sum(1 for t in turns if t.is_prompt)
+            shown_prompts = sum(1 for t in selected if t.is_prompt)
+            if shown_prompts < total_prompts:
+                lines.append(
+                    f"提示：仅显示最后 {shown_prompts}/{total_prompts} 轮。"
+                    "更多轮次用 `-n N`；全部对话正文用 `dialog <id>`。"
+                )
                 lines.append("")
 
         if body:
@@ -681,6 +693,8 @@ def format_info(session_id: str, *, max_turns: int = 20) -> str:
                 last_reply = "…" + last_reply[-300:]
             lines.append("## 最后回复")
             lines.append(last_reply)
+            lines.append("")
+        lines.append("提示：读全部对话正文用 `dialog <id>`；只看末尾用 `tail <id>`。")
         return "\n".join(lines)
     return "（会话不存在）"
 

@@ -77,7 +77,7 @@ transcripts codex index
 # 认定入口：全部对话正文
 transcripts zcode dialog sess_xxx
 
-# 只看末尾：最后 2 轮（附首轮请求摘要）
+# 只看末尾：最后 3 轮（附首轮请求摘要与范围提示）
 transcripts zcode tail sess_xxx
 
 # 要执行轨迹但不要内容：工具压成一行摘要（含改了哪些文件）
@@ -142,7 +142,7 @@ transcripts
 │   ├── list                  # 列出会话（默认 interactive + fork）
 │   ├── search <pat>          # 按标题/正文搜索（空格分隔为 AND）
 │   ├── dialog <session_id>   # 全部对话正文（工具/推理省略）
-│   ├── tail <session_id>     # 最后 N 轮对话正文（默认 2）
+│   ├── tail <session_id>     # 最后 N 轮对话正文（默认 3）
 │   ├── info <session_id>     # 会话概览：轮次目录 + 规模 + 最后回复
 │   ├── view <session_id>     # 查看会话（跳过 synthetic / 系统提醒）
 │   ├── save <session_id>     # 保存完整会话到磁盘
@@ -151,7 +151,7 @@ transcripts
 ├── kilo                      # KiloCode / OpenCode SQLite 会话
 │   ├── list                  # 列出会话
 │   ├── dialog <session_id>   # 全部对话正文
-│   ├── tail <session_id>     # 最后 N 轮对话正文（默认 2）
+│   ├── tail <session_id>     # 最后 N 轮对话正文（默认 3）
 │   ├── info <session_id>     # 会话概览
 │   ├── view <session_id>     # 查看会话详情
 │   ├── save <session_id>     # 保存到磁盘
