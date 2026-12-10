@@ -71,10 +71,10 @@ transcripts codex index
 
 ## 快速阅读（投影）
 
-`view` 默认输出完整转写，长会话很容易到几百 KB。**日常读会话用 `tail`**，只看最近几轮的对话正文：
+`view` 默认输出完整转写，长会话很容易到几百 KB。**日常读会话用 `tail`**，输出全部轮次的对话正文（工具与推理都省略）：
 
 ```bash
-# 默认：最近 2 轮，工具与推理都省略
+# 默认：全部轮次正文
 transcripts zcode tail sess_xxx
 
 # 只看最后 1 轮
@@ -84,7 +84,7 @@ transcripts zcode tail sess_xxx -n 1
 transcripts zcode tail sess_xxx -n 5 --tools summary
 ```
 
-输出结构：标题 + 投影统计 + **首轮请求摘要**（一行，提供任务起点）+ 最后 N 轮正文。最后几轮常是「还是不行」「继续」这类碎片交互，首轮摘要保证仍能看出整个会话在做什么。
+为什么默认给全部正文：最近 40 个会话实测，全量正文（工具/推理 off）P50 仅 6.1 KB、P90 28 KB、最大 45 KB——砍掉低价值内容后，剩下的对话本身很小。`-n N` 需要时再收窄到末尾 N 轮，此时会额外附一行**首轮请求摘要**提供任务起点（首轮已在范围内则自动省略）。
 
 `view` 的投影参数用于更细的控制：
 
@@ -132,14 +132,14 @@ transcripts
 ├── zcode                     # ZCode SQLite 会话
 │   ├── list                  # 列出会话（默认 interactive + fork）
 │   ├── search <pat>          # 按标题/正文搜索（空格分隔为 AND）
-│   ├── tail <session_id>     # 查看最后 N 轮对话正文（默认 2 轮）
+│   ├── tail <session_id>     # 查看对话正文（默认全部轮次）
 │   ├── view <session_id>     # 查看会话（跳过 synthetic / 系统提醒）
 │   ├── save <session_id>     # 保存完整会话到磁盘
 │   ├── prompts               # 最近的用户 prompts
 │   └── index                 # 维护 transcripts_recall_* 派生索引
 ├── kilo                      # KiloCode / OpenCode SQLite 会话
 │   ├── list                  # 列出会话
-│   ├── tail <session_id>     # 查看最后 N 轮对话正文
+│   ├── tail <session_id>     # 查看对话正文（默认全部轮次）
 │   ├── view <session_id>     # 查看会话详情
 │   ├── save <session_id>     # 保存到磁盘
 │   ├── favorite <session_id> # 收藏/取消收藏

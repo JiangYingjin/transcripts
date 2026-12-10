@@ -427,10 +427,15 @@ def _add_view_projection_args(p) -> None:
 
 
 def _add_tail_args(p) -> None:
-    """tail：默认只看最近 2 轮对话正文（工具/推理都省略）。"""
+    """tail：默认输出全部轮次的对话正文（工具/推理都省略）。"""
     p.add_argument("session_id")
     p.add_argument(
-        "-n", "--last", type=int, default=2, metavar="N", help="保留最近 N 轮（默认 2）"
+        "-n",
+        "--last",
+        type=int,
+        default=None,
+        metavar="N",
+        help="只保留最后 N 轮（默认全部轮次）",
     )
     p.add_argument(
         "--tools",

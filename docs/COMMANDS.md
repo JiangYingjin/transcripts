@@ -224,7 +224,7 @@ transcripts kilo view <session_id> [-d] [-o PATH] [--last [N]] [--turn N] [--tur
 
 ## `kilo tail`
 
-查看 Kilo/OpenCode 会话最后 N 轮的对话正文，参数与默认值同 `zcode tail`（默认 2 轮、工具/推理 off）。
+查看 Kilo/OpenCode 会话的对话正文，参数与默认值同 `zcode tail`（默认全部轮次、工具/推理 off）。
 
 ```bash
 transcripts kilo tail <session_id> [-n N] [--tools MODE] [--reasoning MODE] [--max-chars N]
@@ -413,14 +413,14 @@ transcripts zcode tail <session_id> [-n N] [--tools MODE] [--reasoning MODE] [--
 | 参数 | 类型 | 默认 | 说明 |
 |------|------|------|------|
 | `session_id` | str | **必填** | ZCode 会话 ID |
-| `-n`, `--last` | int | `2` | 保留最近 N 轮 |
+| `-n`, `--last` | int | 全部轮次 | 只保留最后 N 轮 |
 | `--tools` | `off`/`summary`/`short`/`full` | `off` | 需要执行轨迹时用 `summary` |
 | `--reasoning` | `off`/`short`/`full` | `off` | 需要推理过程时打开 |
 | `--max-chars N` | int | — | 正文总预算 |
 
-默认 2 轮的依据：最近 40 个会话里，last 1 轮正文 P50 1.7 KB、last 2 轮 P50 4.0 KB / P90 7.4 KB；会话本身轮次 P50 = 3，多数会话两轮已覆盖大半。`tail` 支持别名 `t`，也支持 `transcripts zc t <id>`。
+默认给全部轮次的依据：最近 40 个会话实测，全量正文（工具/推理 off）P50 6.1 KB、P90 28.0 KB、最大 45.3 KB，超 20 KB 仅占 12%；单轮正文 P50 1.9 KB。砍掉工具与推理后，整段对话本身很小，无需按轮数保守截取。
 
-输出在投影统计行后额外给一行 **`首轮请求：…`**（第一条真实 user prompt 的前 120 字）。实测长会话的最后 2 轮经常是「还是不行」「继续」这类碎片反馈，只看末尾无法判断任务全貌；首轮摘要提供任务起点。若首轮本身就在选中的 N 轮内（短会话），该行自动省略，不重复。
+用 `-n N` 收窄到末尾 N 轮时，输出在投影统计行后额外给一行 **`首轮请求：…`**（第一条真实 user prompt 的前 120 字）：实测长会话的最后 2 轮经常是「还是不行」「继续」这类碎片反馈，只看末尾无法判断任务全貌。若首轮本身就在选中的 N 轮内（短会话），该行自动省略，不重复。`tail` 支持别名 `t`，也支持 `transcripts zc t <id>`。
 
 ## `zcode save`
 

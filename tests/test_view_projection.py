@@ -175,7 +175,7 @@ class TailCliTest(unittest.TestCase):
 
     def test_tail_defaults(self):
         args = self._parse(["zcode", "tail", "sess_x"])
-        self.assertEqual(args.last, 2)
+        self.assertIsNone(args.last)  # 默认全部轮次
         self.assertEqual(args.tools, "off")
         self.assertEqual(args.reasoning, "off")
 
@@ -187,7 +187,7 @@ class TailCliTest(unittest.TestCase):
     def test_kilo_tail(self):
         args = self._parse(["kilo", "tail", "ses_x"])
         self.assertEqual(args.func.__name__, "cmd_kilo_tail")
-        self.assertEqual(args.last, 2)
+        self.assertIsNone(args.last)
 
     def test_tail_overrides(self):
         args = self._parse(["zcode", "tail", "sess_x", "--tools", "summary", "--reasoning", "short"])
