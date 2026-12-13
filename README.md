@@ -4,10 +4,12 @@
 
 查询与导出 **ZCode** / **KiloCode** / **OpenCode** / **Codex** / **Cursor agent-transcripts** 会话记录的 CLI 工具。
 
+**主仓库：[gitea.jyj.cx/j/transcripts](https://gitea.jyj.cx/j/transcripts)** · 镜像：[github.com/JiangYingjin/transcripts](https://github.com/JiangYingjin/transcripts)
+
 ## 安装
 
 ```bash
-git clone https://github.com/JiangYingjin/transcripts
+git clone https://gitea.jyj.cx/j/transcripts
 cd transcripts
 uv tool install --editable .
 ```
