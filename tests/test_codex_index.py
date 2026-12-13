@@ -15,7 +15,7 @@ SID = "01a20000-0000-7000-8000-000000000001"
 
 def _records(sid, prompt, answer, synthetic=False):
     records = [
-        {"type": "session_meta", "payload": {"session_id": sid, "cwd": "/root/proj"}},
+        {"type": "session_meta", "payload": {"session_id": sid, "cwd": "/home/user/proj"}},
         {
             "type": "response_item",
             "payload": {

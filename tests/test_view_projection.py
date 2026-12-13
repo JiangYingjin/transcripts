@@ -286,7 +286,7 @@ class ZCodeFormatProjectionTest(unittest.TestCase):
             """
         )
         conn.execute(
-            "INSERT INTO session VALUES('sess_p','p','w',NULL,'slug','/root/proj','标题 P',"
+            "INSERT INTO session VALUES('sess_p','p','w',NULL,'slug','/home/user/proj','标题 P',"
             "'1',?,?,'interactive',NULL)",
             (NOW_MS - 9000, NOW_MS),
         )

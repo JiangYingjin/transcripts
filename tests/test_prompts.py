@@ -50,12 +50,12 @@ class ZCodePromptsTest(unittest.TestCase):
             """
         )
         conn.execute(
-            "INSERT INTO session VALUES('sess_a','p','w',NULL,'slug','/root/proj','标题 A',"
+            "INSERT INTO session VALUES('sess_a','p','w',NULL,'slug','/home/user/proj','标题 A',"
             "'1',?,?,'interactive',NULL)",
             (NOW_MS - 5000, NOW_MS - 1000),
         )
         conn.execute(
-            "INSERT INTO session VALUES('sess_b','p','w',NULL,'slug','/root/proj','子代理',"
+            "INSERT INTO session VALUES('sess_b','p','w',NULL,'slug','/home/user/proj','子代理',"
             "'1',?,?,'subagent_child',NULL)",
             (NOW_MS - 5000, NOW_MS - 1000),
         )
@@ -132,19 +132,19 @@ class KiloPromptsTest(unittest.TestCase):
             CREATE TABLE part(
               id TEXT PRIMARY KEY, message_id TEXT, session_id TEXT,
               time_created INTEGER, time_updated INTEGER, data TEXT);
-            INSERT INTO project VALUES('proj','proj','/root/proj');
+            INSERT INTO project VALUES('proj','proj','/home/user/proj');
             """
         )
         conn.execute(
-            "INSERT INTO session VALUES('ses_a','proj',NULL,'slug','/root/proj','主会话','1',?,?)",
+            "INSERT INTO session VALUES('ses_a','proj',NULL,'slug','/home/user/proj','主会话','1',?,?)",
             (NOW_MS - 5000, NOW_MS - 1000),
         )
         conn.execute(
-            "INSERT INTO session VALUES('ses_sub','proj','ses_a','slug','/root/proj','子会话','1',?,?)",
+            "INSERT INTO session VALUES('ses_sub','proj','ses_a','slug','/home/user/proj','子会话','1',?,?)",
             (NOW_MS - 5000, NOW_MS - 1000),
         )
         conn.execute(
-            "INSERT INTO session VALUES('ses_t','proj',NULL,'slug','/root/proj','task subagent','1',?,?)",
+            "INSERT INTO session VALUES('ses_t','proj',NULL,'slug','/home/user/proj','task subagent','1',?,?)",
             (NOW_MS - 5000, NOW_MS - 1000),
         )
         conn.executemany(
@@ -196,7 +196,7 @@ class CodexPromptsTest(unittest.TestCase):
         os.makedirs(os.path.join(self.root, "2026", "12", "04"))
         self.path = os.path.join(self.root, "2026", "12", "04", "rollout-a.jsonl")
         records = [
-            {"type": "session_meta", "payload": {"session_id": "sid-a", "cwd": "/root/proj"}},
+            {"type": "session_meta", "payload": {"session_id": "sid-a", "cwd": "/home/user/proj"}},
             {
                 "type": "response_item",
                 "payload": {

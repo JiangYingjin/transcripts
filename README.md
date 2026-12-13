@@ -132,7 +132,7 @@ transcripts zcode view sess_xxx --last 5 --max-chars 20000
 `--tools summary` 保留“做了什么”的骨架而不带内容：
 
 ```
-[工具: Bash] ls -la /root/... → 24 行 / 1200 字符
+[工具: Bash] ls -la ~/... → 24 行 / 1200 字符
 [工具: Bash] pytest → 错误: 3 failed
 ```
 

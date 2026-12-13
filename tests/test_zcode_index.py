@@ -53,7 +53,7 @@ class ZCodeIndexTest(unittest.TestCase):
         # 正常会话
         s(
             "INSERT INTO session VALUES('sess_parent','proj','ws',NULL,'slug',"
-            "'/root/proj','PARENT_TITLE_UNIQUE 网络','1',1000,7000,'interactive',NULL)"
+            "'/home/user/proj','PARENT_TITLE_UNIQUE 网络','1',1000,7000,'interactive',NULL)"
         )
         s(
             "INSERT INTO message VALUES('m1','sess_parent',1000,1000,?)",
@@ -118,7 +118,7 @@ class ZCodeIndexTest(unittest.TestCase):
         # fork：继承前缀 + 新内容
         s(
             "INSERT INTO session VALUES('sess_fork','proj','ws','sess_parent','slug',"
-            "'/root/proj','Fork of 真实标题','1',5000,8000,'fork',NULL)"
+            "'/home/user/proj','Fork of 真实标题','1',5000,8000,'fork',NULL)"
         )
         s(
             "INSERT INTO message VALUES('fm1','sess_fork',1000,1000,?)",
@@ -139,7 +139,7 @@ class ZCodeIndexTest(unittest.TestCase):
         # 全 synthetic 的噪声会话
         s(
             "INSERT INTO session VALUES('sess_noise','proj','ws',NULL,'slug',"
-            "'/root/proj','噪声会话','1',2000,2000,'interactive',NULL)"
+            "'/home/user/proj','噪声会话','1',2000,2000,'interactive',NULL)"
         )
         s(
             "INSERT INTO message VALUES('nm1','sess_noise',2000,2000,?)",
@@ -152,7 +152,7 @@ class ZCodeIndexTest(unittest.TestCase):
         # 已删除会话
         s(
             "INSERT INTO session VALUES('sess_deleted','proj','ws',NULL,'slug',"
-            "'/root/proj','已删除','1',3000,3000,'interactive',1)"
+            "'/home/user/proj','已删除','1',3000,3000,'interactive',1)"
         )
         s(
             "INSERT INTO message VALUES('dm1','sess_deleted',3000,3000,?)",
