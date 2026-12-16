@@ -20,7 +20,7 @@ from . import codex
 from .textutil import fold, like_escape, parse_terms
 
 DEFAULT_INDEX_PATH = os.path.expanduser("~/.local/share/transcripts/codex_index.sqlite")
-SCHEMA_VERSION = "1"
+SCHEMA_VERSION = "2"
 
 SCHEMA_SQL = (
     "CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
@@ -103,7 +103,7 @@ def _parse_file(path: str, index: dict[str, dict], st: os.stat_result):
         if rtype == "session_meta":
             if not meta:
                 meta = record.get("payload") or {}
-                sid = meta.get("session_id") or meta.get("id") or ""
+                sid = meta.get("id") or meta.get("session_id") or ""
             continue
         if rtype != "response_item":
             continue

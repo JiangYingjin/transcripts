@@ -140,7 +140,8 @@ def _session_id(path: str) -> str:
     for record in _read_records(path):
         if record.get("type") == "session_meta":
             payload = record.get("payload") or {}
-            return payload.get("session_id") or payload.get("id") or ""
+            # 子 agent 的 rollout 里 session_id 指向父线程，thread id 才是它自己的 ID。
+            return payload.get("id") or payload.get("session_id") or ""
     return _strip_session_suffix(os.path.basename(path))
 
 
@@ -158,7 +159,7 @@ def _scan(path: str, with_text: bool = False):
         if rtype == "session_meta":
             if not meta:
                 meta = record.get("payload") or {}
-                sid = meta.get("session_id") or meta.get("id") or ""
+                sid = meta.get("id") or meta.get("session_id") or ""
         elif rtype == "response_item" and (record.get("payload") or {}).get("type") == "message":
             msg_count += 1
         if with_text:
@@ -357,7 +358,7 @@ def recent_prompts(
             if rtype == "session_meta":
                 if not meta:
                     meta = record.get("payload") or {}
-                    sid = meta.get("session_id") or meta.get("id") or ""
+                    sid = meta.get("id") or meta.get("session_id") or ""
                 continue
             if rtype != "response_item":
                 continue

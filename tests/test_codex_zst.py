@@ -149,6 +149,78 @@ class CodexZstTest(unittest.TestCase):
         self.assertEqual(self.ids("旧段内容"), {sid})
         self.assertIn("新段内容", codex.format_session(sid))
 
+    def test_subagent_rollout_uses_child_thread_id(self):
+        parent = "01a20000-3333-7333-8333-333333333333"
+        child = "01a20000-4444-7444-8444-444444444444"
+        parent_path = os.path.join(self.root, "2026", "12", "16", f"{parent}.jsonl")
+        _write(
+            parent_path,
+            [
+                {
+                    "type": "session_meta",
+                    "payload": {"session_id": parent, "id": parent, "timestamp": "2026-12-16T00:00:00Z"},
+                },
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "message",
+                        "role": "user",
+                        "content": [{"type": "input_text", "text": "父线程问题"}],
+                    },
+                },
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "父线程回答"}],
+                    },
+                },
+            ],
+        )
+        child_path = os.path.join(self.root, "2026", "12", "16", f"{child}.jsonl")
+        _write(
+            child_path,
+            [
+                {
+                    "type": "session_meta",
+                    "payload": {
+                        "session_id": parent,
+                        "id": child,
+                        "parent_thread_id": parent,
+                        "agent_nickname": "Kuhn",
+                        "agent_path": "/root/probe",
+                        "timestamp": "2026-12-16T00:00:05Z",
+                    },
+                },
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "message",
+                        "role": "user",
+                        "content": [{"type": "input_text", "text": "子任务问题"}],
+                    },
+                },
+                {
+                    "type": "response_item",
+                    "payload": {
+                        "type": "message",
+                        "role": "assistant",
+                        "content": [{"type": "output_text", "text": "子任务回答"}],
+                    },
+                },
+            ],
+        )
+        sessions = {s["id"]: s for s in codex.list_sessions(quiet=True)}
+        self.assertIn(parent, sessions)
+        self.assertIn(child, sessions)
+        self.assertIn("父线程回答", codex.format_session(parent))
+        child_body = codex.format_session(child)
+        self.assertIn("子任务回答", child_body)
+        self.assertNotIn("父线程回答", child_body)
+        self.assertEqual(self.ids("子任务"), {child})
+        self.assertEqual(self.ids("父线程"), {parent})
+
     def test_corrupt_zst_is_skipped(self):
         bad = os.path.join(self.root, "2026", "09", "07", f"rollout-bad-{SID_C}.jsonl.zst")
         os.makedirs(os.path.dirname(bad), exist_ok=True)
